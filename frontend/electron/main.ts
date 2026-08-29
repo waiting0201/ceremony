@@ -23,7 +23,7 @@ import {
   printFormState,
   recoverPendingFormRestore,
   releaseReportForm,
-  setDialogPathEnabled,
+  resetPrintPathOnce,
   setPrintFormEnabled,
 } from './print-form';
 import { printerPrefsArgs } from './print-form-core';
@@ -106,6 +106,9 @@ async function bootstrap(): Promise<void> {
   // 上次崩潰時可能還停在「某報表的紙張」——那份設定是使用者工作階段共用的（Word/Excel 也會吃到），
   // 所以開機先把它還原回去。見 docs/blueprints/print-channel-electron.md 決策 9。
   void recoverPendingFormRestore();
+  // 舊版排障列那顆「列印方式」鈕留下的殘值：按過的機器會一直走對話框路徑（幾何不等價，見 B9），
+  // 而按鈕已在同版移除 ⇒ 現場自己切不回來。開機掃一次，只掃一次。
+  await resetPrintPathOnce();
   prereqs = await detectPrereqs();
   config = await readConfig();
   // default-config.json 為「連線權威」：每次啟動以出廠種子覆寫 config 的連線（保留既有 jwtKey），
@@ -272,12 +275,14 @@ ipcMain.handle('ceremony:viewerPrint', async (e) => printFromViewer(e.sender.id)
 
 ipcMain.on('ceremony:viewerClose', (e) => closeViewer(e.sender.id));
 
-/** 報表預覽頁的「列印方式」開關（檢視器／對話框）。per-machine，不是 per-click。 */
+/**
+ * 目前走的是哪一條列印路徑（檢視器／對話框）。**唯讀**。
+ *
+ * 2026-08-29 起沒有對應的 setter：畫面上那顆切換鈕已移除，唯一入口是 `config.json` 的
+ * `printViaDialog`（見該欄位的註解）。這支留著是因為預覽頁的「中止列印視窗」止血鍵
+ * 只在對話框路徑才有意義，要靠它決定顯不顯示。
+ */
 ipcMain.handle('ceremony:getPrintPath', async () => ({ viaDialog: await dialogPathEnabled() }));
-
-ipcMain.handle('ceremony:setPrintPath', async (_e, viaDialog: unknown) => ({
-  viaDialog: await setDialogPathEnabled(viaDialog === true),
-}));
 
 /**
  * 止血鍵：把卡住的列印對話框（連同 helper）結束掉。

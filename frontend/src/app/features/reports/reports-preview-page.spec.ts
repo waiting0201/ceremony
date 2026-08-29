@@ -32,7 +32,6 @@ describe('ReportsPreviewPage（列印排障列）', () => {
       getPrintFormState: () => Promise.resolve(formState),
       setPrintFormEnabled: () => Promise.resolve(formState),
       getPrintPath: () => Promise.resolve({ viaDialog: false }),
-      setPrintPath: (viaDialog: boolean) => Promise.resolve({ viaDialog }),
     } as unknown as CeremonyBridge;
   };
 
@@ -72,12 +71,12 @@ describe('ReportsPreviewPage（列印排障列）', () => {
 
     const bar = fixture.nativeElement.querySelector('.trouble-bar');
     expect(bar).not.toBeNull();
-    // 決策 11 起多一顆「列印方式」：它與其他三顆一樣是**故障當下才要按的鍵**，
-    // 所以同樣不得依賴「先產生一份預覽」這個會被故障本身破壞的前提。
+    // ⚠️ 這串裡**不該**再出現「列印方式」——那顆切換鈕 2026-08-29 下架
+    // （per-machine 持久化 + 兩條路徑幾何不等價 ⇒ 按一次就一直印歪，見 B9）。
+    // 這條斷言就是它的下架鎖：唯一入口是 config.json 的 printViaDialog。
     expect(labels(fixture, '.trouble-bar')).toEqual([
       '印表機設定',
       '自動選紙：開',
-      '列印方式：檢視器',
       '診斷紀錄',
     ]);
   });
@@ -90,7 +89,6 @@ describe('ReportsPreviewPage（列印排障列）', () => {
       getPrintFormState: () => Promise.resolve(formState),
       setPrintFormEnabled: () => Promise.resolve(formState),
       getPrintPath: () => Promise.resolve({ viaDialog: true }),
-      setPrintPath: (viaDialog: boolean) => Promise.resolve({ viaDialog }),
       abortPrintDialog: () => {
         aborted += 1;
         return Promise.resolve({ aborted: true });
@@ -100,10 +98,10 @@ describe('ReportsPreviewPage（列印排障列）', () => {
     const fixture = create();
     await settle(fixture);
 
+    // 走對話框路徑（＝ config.json 打開的那種機器）只多出止血鍵，沒有切換鈕。
     expect(labels(fixture, '.trouble-bar')).toEqual([
       '印表機設定',
       '自動選紙：開',
-      '列印方式：對話框',
       '中止列印視窗',
       '診斷紀錄',
     ]);

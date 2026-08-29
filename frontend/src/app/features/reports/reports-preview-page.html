@@ -53,26 +53,14 @@
           }
         </button>
       }
-      @if (printPath(); as pp) {
-        <!--
-          列印方式（決策 11）：現場實證 Adobe Reader 印得出來而 Chromium 不行，
-          差別在「自帶一份設定進舊版對話框」vs「讓新版對話框去讀每使用者預設」。
-          切到「對話框」就是走前者。per-machine，不是 per-click。
-        -->
-        <button
-          type="button"
-          class="btn btn-sm"
-          [disabled]="printPathBusy()"
-          [title]="
-            pp.viaDialog
-              ? '列印時由程式自己叫出 Windows 的列印視窗（適用於會出現「印表機設定問題 0x80010105」的印表機）。'
-              : '目前使用 PDF 檢視器的列印鈕。若按下去出現印表機設定錯誤，請切換到「對話框」。'
-          "
-          (click)="togglePrintPath()"
-        >
-          列印方式：{{ pp.viaDialog ? '對話框' : '檢視器' }}
-        </button>
-      }
+      <!--
+        「列印方式：檢視器／對話框」切換鈕已於 2026-08-29 下架。
+        它是 per-machine 持久化的，現場按一次就一直走對話框路徑——而 B9 對照組量出那條路徑
+        與檢視器**幾何不等價**（薦牌整份縮小、位置偏、要改橫印才對），等於一顆「把套印弄歪」
+        的鈕擺在排障列上，而且沒人知道自己按過。修好幾何之前不放回來。
+        真的需要那條路的機器（KYOCERA PA2000：檢視器路徑列印鈕是灰的）由我們改
+        config.json 的 printViaDialog，見 electron/config.ts 該欄位註解。
+      -->
       @if (printPath()?.viaDialog) {
         <!--
           止血鍵（2026-08-18 客訴）：列印對話框是 modal、owner 綁預覽視窗，helper 一旦卡住，

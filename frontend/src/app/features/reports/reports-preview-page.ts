@@ -73,9 +73,13 @@ export class ReportsPreviewPage implements OnInit, OnDestroy {
   /** 自動選紙狀態；null = 非桌面版或讀不到，該格就不顯示。 */
   protected readonly printForm = signal<PrintFormState | null>(null);
   protected readonly printFormBusy = signal(false);
-  /** 列印方式（決策 11）；null = 非桌面版或讀不到，該格就不顯示。 */
+  /**
+   * 目前走的是哪一條列印路徑（決策 11）；null = 非桌面版或讀不到。
+   *
+   * **唯讀**：2026-08-29 起畫面上沒有切換鈕（理由見 reports-preview-page.html 排障列的註解），
+   * 這一格只用來決定「中止列印視窗」止血鍵要不要顯示——那顆鍵只在對話框路徑有意義。
+   */
   protected readonly printPath = signal<{ viaDialog: boolean } | null>(null);
-  protected readonly printPathBusy = signal(false);
   protected readonly aborting = signal(false);
 
   protected readonly initialType = computed<SingleReportType>(() => {
@@ -210,24 +214,6 @@ export class ReportsPreviewPage implements OnInit, OnDestroy {
    * 關掉之後程式完全不去碰驅動設定，代價只是每次列印要自己在對話框選紙——
    * 這是現場遇到「按了列印鈕整個卡死」時**不必等我們出新版**的止血鍵。
    */
-  /**
-   * 列印方式開關（決策 11）。
-   *
-   * 切到「對話框」＝由程式自己叫 comdlg32 的舊版列印對話框，並自帶一份 DEVMODE 進去，
-   * 繞開「讀每使用者預設 → 轉 PrintTicket」那條在部分 v4 驅動上會壞掉的路。
-   * 2026-08-15 現場已實證：同一台 PA2000，走那條老路的 Adobe Reader 印得出來。
-   */
-  protected async togglePrintPath(): Promise<void> {
-    const cur = this.printPath();
-    if (!cur || this.printPathBusy()) return;
-    this.printPathBusy.set(true);
-    try {
-      this.printPath.set(await this.print.setPrintPath(!cur.viaDialog));
-    } finally {
-      this.printPathBusy.set(false);
-    }
-  }
-
   /**
    * 止血鍵（2026-08-18 客訴）：中止卡住的列印對話框。
    *

@@ -112,7 +112,6 @@ export interface CeremonyBridge {
    * 那會讓客服永遠答不出「這張紙是哪條路印的」。
    */
   getPrintPath(): Promise<{ viaDialog: boolean }>;
-  setPrintPath(viaDialog: boolean): Promise<{ viaDialog: boolean }>;
   /**
    * 排障：中止卡住的列印對話框（決策 11 路徑）。
    *

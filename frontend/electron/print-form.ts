@@ -210,16 +210,25 @@ export async function dialogPathEnabled(): Promise<boolean> {
   return (await readConfig())?.printViaDialog === true;
 }
 
-/** 報表預覽頁的「列印方式」開關。per-machine，寫入必須走 mergeConfig（見 config.ts 的註解）。 */
-export async function setDialogPathEnabled(enabled: boolean): Promise<boolean> {
+/**
+ * 一次性把「列印方式」拉回檢視器（2026-08-29）。開機時呼叫一次。
+ *
+ * **為什麼需要**：同一版拿掉了排障列那顆「列印方式」切換鈕，但那顆鈕寫的是 `config.json`、
+ * 活過重開機——已經被切成「對話框」的機器不會因為按鈕消失就回到正確路徑，反而是入口沒了、
+ * 再也切不回來。所以升版時無條件寫一次 `false`。
+ *
+ * **為什麼只做一次**：`printPathResetV1` 一旦寫下就不再歸位，否則我們日後為了
+ * KYOCERA PA2000（走檢視器路徑完全印不出來）手動打開的那個 `true` 會在下次開機被清掉。
+ */
+export async function resetPrintPathOnce(): Promise<void> {
   const cfg = await readConfig();
-  if (cfg) await writeConfig(mergeConfig(cfg, { printViaDialog: enabled }));
-  void logPrintEvent({
-    event: 'print-path-toggled',
-    printViaDialog: enabled,
-    ...(cfg ? {} : { error: 'no config; not persisted' }),
-  });
-  return dialogPathEnabled();
+  // 沒有 config＝首次啟動，本來就沒有殘值可掃；標記留到有 config 時再寫。
+  if (!cfg || cfg.printPathResetV1 === true) return;
+
+  const was = cfg.printViaDialog === true;
+  await writeConfig(mergeConfig(cfg, { printViaDialog: false, printPathResetV1: true }));
+  // 只有「本來是開的」才值得記——那台機器先前印出來的東西幾何是錯的（B9）。
+  if (was) void logPrintEvent({ event: 'print-path-reset', printViaDialog: false });
 }
 
 async function preselectEnabled(): Promise<boolean> {

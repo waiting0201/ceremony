@@ -130,18 +130,15 @@ export class PrintService {
   }
 
   /**
-   * 列印方式（決策 11）。非 Electron 或讀取失敗回 null，UI 就不顯示這一格
-   * ——與 printFormState 同一套作法。
+   * 目前走的是哪一條列印路徑（決策 11）。**唯讀**——2026-08-29 起沒有 setter，
+   * 唯一入口是 `config.json` 的 `printViaDialog`（畫面上那顆切換鈕已移除，見該欄位註解）。
+   * 非 Electron 或讀取失敗回 null，UI 就不顯示依賴它的那幾格——與 printFormState 同一套作法。
    */
   async printPath(): Promise<{ viaDialog: boolean } | null> {
     // ⚠️ 用 `?.()` 而不是 `?.getPrintPath()`：bridge 上**缺方法**是同步 TypeError，
     // `.catch()` 根本來不及掛上去 → 整個 ngOnInit 炸掉、整頁白掉。
     // 這一格只是排障開關，任何讀不到的情況都該安靜地不顯示，不該拖垮頁面。
     return (await ceremony()?.getPrintPath?.().catch(() => null)) ?? null;
-  }
-
-  async setPrintPath(viaDialog: boolean): Promise<{ viaDialog: boolean } | null> {
-    return (await ceremony()?.setPrintPath?.(viaDialog).catch(() => null)) ?? null;
   }
 
   /**
