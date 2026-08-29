@@ -12,7 +12,7 @@ related_docs:
   - signup-management.md
   - ceremony-category.md
 keywords: [prepay, 預繳, 載入預繳, LoadPrepayForm, 固定編號, 空號填補]
-last_updated: 2026-07-17
+last_updated: 2026-08-29 (載入前的二次確認由瀏覽器原生 `confirm()` 改為共用 `ConfirmDialogService.ask()`〔客訴「載入預繳之後回到報名維護，能手動輸入的欄位卡住不能輸入，重開系統才恢復」——Electron 的原生 JS 對話框是掛在視窗上的系統 modal，關掉後鍵盤焦點不保證回到 web contents，症狀因此跨頁且比路由活得久。回歸鎖 `prepay-page.spec.ts` 2 案〕。先前 2026-07-17
 ---
 
 ## 背景與動機
@@ -53,7 +53,7 @@ last_updated: 2026-07-17
 | 來源年下拉 | 本年往前 5 年（`LoadSelectYear`）|
 | 目標年下拉 | 本年 + 明年（`LoadYear`）|
 | 信眾分組 | 6 項標籤用舊詞序（一般非員工／一般地藏殿員工／寺方／觀音會／郵撥大殿員工／郵撥非員工，`LoadBeliever`）|
-| 載入前 | `confirm("是否載入…?")` 二次確認（舊 `btnConfirm_Click` MessageBox）|
+| 載入前 | 「是否載入…？」二次確認（舊 `btnConfirm_Click` MessageBox）。**必須走共用的 `ConfirmDialogService.ask()`，不得用瀏覽器原生 `confirm()`** — 2026-08-29 客訴：原生對話框在 Electron 關掉後鍵盤焦點不一定回到 web contents，之後**整個 App**（含報名維護）都打不進字、只能重開軟體。見 [gotchas.md](../gotchas.md)|
 | 載入結果 | **保留新版 KPI 卡**（loaded/skipped/固定/非固定/延展/補號）— 刻意的增強，不退回舊 MessageBox |
 
 年份下拉在前端用 `[ngValue]` 綁定以保留 number 型別（避免變字串送到後端 int 欄位）。

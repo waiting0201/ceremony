@@ -11,6 +11,7 @@ import { PrepayApi } from '../../core/api/prepay/prepay.api';
 import type { PrepayLoadResponse } from '../../core/api/prepay/prepay.models';
 import { CategoryApi } from '../../core/api/categories/category.api';
 import type { CategoryNode } from '../../core/api/categories/category.models';
+import { ConfirmDialogService } from '../../shared/confirm-dialog/confirm-dialog.service';
 import { toMessage } from '../../core/errors/to-message';
 import { PREPAY_GROUPS } from '../../shared/util/prepay-groups';
 import { currentTaiwanYear } from '../../shared/util/taiwan-year';
@@ -26,6 +27,7 @@ export class PrepayPage implements OnInit {
   private readonly api = inject(PrepayApi);
   private readonly categoryApi = inject(CategoryApi);
   private readonly fb = inject(FormBuilder);
+  private readonly confirmDialog = inject(ConfirmDialogService);
 
   protected readonly prepayGroups = PREPAY_GROUPS;
   protected readonly categories = signal<CategoryNode[]>([]);
@@ -67,11 +69,20 @@ export class PrepayPage implements OnInit {
     if (this.form.invalid || this.loading()) return;
 
     // 對齊舊 LoadPrepayForm.btnConfirm_Click：載入前二次確認。
+    // 走全站共用的 ConfirmDialogService，**不可**用原生 confirm()／alert()：
+    // 桌面版是 Electron，原生對話框是掛在視窗上的系統 modal，關掉之後鍵盤焦點不一定回得到
+    // web contents ⇒ 之後切到任何一頁（例如報名維護）都打不進字，只能重開軟體。
+    // 見 docs/gotchas.md〈Electron 裡的原生 confirm()／alert() 會把鍵盤焦點吃掉〉。
     const v = this.form.getRawValue();
     const groupLabel = PREPAY_GROUPS.find((g) => g.code === Number(v.believerGroup))?.label ?? '';
     const ceremonyTitle =
       this.rootCategories().find((c) => c.id === v.sourceCeremonyId)?.title ?? '';
-    if (!confirm(`是否載入${groupLabel}${v.sourceYear}年${ceremonyTitle}法會預繳資料？`)) return;
+    const ok = await this.confirmDialog.ask({
+      title: '載入預繳',
+      message: `是否載入${groupLabel}${v.sourceYear}年${ceremonyTitle}法會預繳資料？`,
+      confirmLabel: '執行載入',
+    });
+    if (!ok) return;
 
     this.loading.set(true);
     this.errorMessage.set(null);
