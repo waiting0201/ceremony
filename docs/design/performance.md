@@ -12,12 +12,19 @@ related_docs:
   - ../blueprints/signup-management.md
   - ../blueprints/printing-reports.md
 keywords: [performance, 效能, 索引, index, cache, dapper, query, paging, virtualization, signals]
-last_updated: 2026-08-02 (§8 改寫：前端分段廢止〔續印改由 Windows 原生列印對話框的「頁面範圍」承接〕，2 GB 上限改由**後端串流落檔**解決〔Merge 吃檔案路徑、成品寫 FileStream、job 存暫存檔、/file 用 DeleteOnClose〕；明記這不是常數峰值〔PdfSharp AddPage 仍 O(頁數)，5000 筆 ~700MB 安全、15000 筆仍吃緊〕；SearchByIdsAsync 的 2100 參數上限**隨分段移除而回歸**，改記為仍存在的限制。先前 2026-07-31 (§8 補記：2 GB 上限已由前端分段解決〔plan 取清單 → 200 筆一段逐段建 job，峰值與總筆數無關〕，後端串流化合併因此不必要；記錄被順帶修掉的 SearchByIdsAsync 2100 參數上限；補「列印時間由印表機決定，5000 張約 2.8 小時，分段不會變快」)。先前 2026-07-28 (§8 列印批次改寫成 job 模型：補實測數據〔799 筆 datacard 渲染 5.4s／合併 1.6s／成品 107 MB〕、記錄 PdfSharp 合併的 2 GB MemoryStream 上限〔19018 筆會爆，屬既有限制〕、250ms 輪詢的成本與理由、記憶體保留策略；SLA 表加「進度回報延遲」一列。先前 2026-06-29 DB 解除凍結：索引改為可走 migration 的待評估選項)
+last_updated: 2026-08-29 (**「索引是互補不是第一手段」被現場推翻一次**〔法會期間三台同時卡 8 秒，根因是配號的範圍鎖在無索引的表上鎖了整張 `Signups`——應用層手段救不了鎖範圍。新原則：**用了範圍鎖，支撐它的索引就是正確性的前提、不是優化**。已加 migration 0005；SLA 表新增「多台併發搜尋」一列〕。同日先前 2026-08-02 (§8 改寫：前端分段廢止〔續印改由 Windows 原生列印對話框的「頁面範圍」承接〕，2 GB 上限改由**後端串流落檔**解決〔Merge 吃檔案路徑、成品寫 FileStream、job 存暫存檔、/file 用 DeleteOnClose〕；明記這不是常數峰值〔PdfSharp AddPage 仍 O(頁數)，5000 筆 ~700MB 安全、15000 筆仍吃緊〕；SearchByIdsAsync 的 2100 參數上限**隨分段移除而回歸**，改記為仍存在的限制。先前 2026-07-31 (§8 補記：2 GB 上限已由前端分段解決〔plan 取清單 → 200 筆一段逐段建 job，峰值與總筆數無關〕，後端串流化合併因此不必要；記錄被順帶修掉的 SearchByIdsAsync 2100 參數上限；補「列印時間由印表機決定，5000 張約 2.8 小時，分段不會變快」)。先前 2026-07-28 (§8 列印批次改寫成 job 模型：補實測數據〔799 筆 datacard 渲染 5.4s／合併 1.6s／成品 107 MB〕、記錄 PdfSharp 合併的 2 GB MemoryStream 上限〔19018 筆會爆，屬既有限制〕、250ms 輪詢的成本與理由、記憶體保留策略；SLA 表加「進度回報延遲」一列。先前 2026-06-29 DB 解除凍結：索引改為可走 migration 的待評估選項))
 ---
 
 ## ⚠️ 重要前提
 
 **DB 可變更（2026-06-29 解除凍結）**：schema 變更走 DbUp migration（見 [database-design.md](database-design.md)）。效能策略**以應用層為主、索引為輔**：
+
+> ⚠️ **2026-08-29 修正這一節的優先順序**：「索引作為互補而非第一手段」這個原則在本專案被現場推翻了一次。
+> 法會期間三台筆電**同時卡住 8 秒以上**（舊系統不會），根因不是查詢慢，而是**配號的
+> `WITH (UPDLOCK, HOLDLOCK)` 在沒有索引的表上鎖住了整張 `Signups`**——應用層手段一個都救不了它，
+> 因為問題出在鎖範圍。**只要用了範圍鎖，支撐它的索引就不是「優化」而是「正確性的前提」**，
+> 必須與那把鎖同時存在。已加 `IX_Signups_Year_Ceremony_Type_Number`（migration 0005），
+> 見 [database-design.md](database-design.md) 與 [gotchas.md](../gotchas.md)。
 
 - ✅ 應用層分頁、cache、debounce、虛擬滾動（**第一線、永遠先做**）
 - ✅ Dapper 直接 SQL（無 EF 翻譯地雷）
@@ -49,6 +56,7 @@ last_updated: 2026-08-02 (§8 改寫：前端分段廢止〔續印改由 Windows
 | 操作 | 目標 P50 | 目標 P95 | 失敗閾值 |
 |---|---|---|---|
 | 報名搜尋（單頁 50 筆）| < 200ms | < 500ms | > 2s |
+| 報名搜尋（**多台併發**，法會期間 3 台同時）| < 500ms | < 1s | > 3s |
 | 新增報名（含寫 SignupLogs）| < 300ms | < 700ms | > 3s |
 | 編輯報名 | < 300ms | < 700ms | > 3s |
 | 載入預繳（單 case ~200 筆）| < 1s | < 3s | > 10s |
