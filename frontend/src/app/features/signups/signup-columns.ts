@@ -76,3 +76,41 @@ export const SIGNUP_COLUMNS: SignupColumnDef[] = [
 
 export const SIGNUP_COL_MIN_WIDTH = 32;
 export const SIGNUP_COL_MAX_WIDTH = 600;
+
+/**
+ * 每次搜尋後依結果自動調整欄寬的欄位（對齊舊系統 SignupForm 的
+ * `DataGridViewAutoSizeColumnMode.AllCells`——欄寬取「表頭 + 所有資料列」的最大內容寬）。
+ *
+ * 2026-08-29 使用者指定先只做「編號」：編號位數會隨搜尋條件差很多，
+ * 固定寬度不是太空就是被截掉。手動拖過的寬度會在下次搜尋被重算蓋掉（與舊系統行為一致）。
+ */
+export const SIGNUP_AUTO_FIT_COLUMNS: readonly SignupColumnId[] = ['number'];
+
+/** 自動欄寬要加上的非文字寬度：儲存格左右 padding 6+6、右框線 1，再留 2px 不要卡邊。 */
+export const SIGNUP_AUTO_FIT_PADDING = 15;
+
+/**
+ * 算出一欄的自動寬度＝max(表頭字, 所有資料列文字) + padding，再 clamp 回可拖曳的上下限。
+ *
+ * `measure` 由呼叫端注入（正式流程是 canvas measureText，見 shared/util/text-width.ts）——
+ * 量測依賴 DOM 字型，抽成參數才測得動；量不到（回 0 / 無 accessor）就回 null，讓呼叫端維持原欄寬。
+ */
+export function computeAutoFitWidth(
+  col: SignupColumnDef,
+  items: readonly SignupListItem[],
+  measure: (text: string, kind: 'label' | 'cell') => number,
+): number | null {
+  const accessor = col.accessor;
+  if (!accessor) return null;
+  let widest = measure(col.label, 'label');
+  const seen = new Set<string>(); // 同樣的字串量一次就好
+  for (const item of items) {
+    const text = accessor(item);
+    if (!text || seen.has(text)) continue;
+    seen.add(text);
+    widest = Math.max(widest, measure(text, 'cell'));
+  }
+  if (widest <= 0) return null;
+  const width = Math.ceil(widest) + SIGNUP_AUTO_FIT_PADDING;
+  return Math.min(Math.max(width, SIGNUP_COL_MIN_WIDTH), SIGNUP_COL_MAX_WIDTH);
+}

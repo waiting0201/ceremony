@@ -460,7 +460,8 @@ a {
   align-items: center;
   height: 28px;
   white-space: nowrap;
-  overflow: hidden;
+  /* 刻意不設 overflow: hidden——會把跨過欄界的 .vgrid-resize 感應區切掉一半（見該規則）。
+     標題文字的裁切改由 .vgrid-th-label 自己負責。 */
   user-select: none;
   box-sizing: border-box;
 
@@ -469,18 +470,33 @@ a {
     padding: 0;
   }
 
-  .vgrid-th-label { overflow: hidden; text-overflow: ellipsis; }
+  .vgrid-th-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 }
+/* 欄寬拖曳握把：感應區以欄界為中心左右各 7px（14px 寬），比視覺上的分隔線寬很多，
+   滑鼠不必精準對中；顏色只畫中間 3px，免得整條變成粗色塊。
+   注意 .vgrid-th 不可有 overflow: hidden，否則欄界右半邊的感應區會被裁掉。 */
 .vgrid-resize {
   position: absolute;
   top: 0;
-  right: -3px;
-  width: 6px;
+  right: -7px;
+  width: 14px;
   height: 100%;
   cursor: col-resize;
   z-index: 3;
+  touch-action: none;
 
-  &:hover { background: var(--c-primary-soft); }
+  &::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 50%;
+    width: 3px;
+    height: 100%;
+    transform: translateX(-50%);
+    border-radius: 2px;
+  }
+
+  &:hover::after { background: var(--c-primary-soft); }
 }
 .vgrid-viewport {
   flex: 1;

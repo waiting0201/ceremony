@@ -1,4 +1,5 @@
 import {
+  afterNextRender,
   ChangeDetectionStrategy,
   Component,
   computed,
@@ -6,6 +7,7 @@ import {
   effect,
   ElementRef,
   inject,
+  Injector,
   OnInit,
   signal,
   ViewChild,
@@ -48,12 +50,15 @@ import {
 } from './signup-edit-form.component';
 import { SignupSearchState, type SignupSearchFormSnapshot } from './signup-search-state';
 import {
+  computeAutoFitWidth,
+  SIGNUP_AUTO_FIT_COLUMNS,
   SIGNUP_COLUMNS,
   SIGNUP_COL_MAX_WIDTH,
   SIGNUP_COL_MIN_WIDTH,
   type SignupColumnDef,
   type SignupColumnId,
 } from './signup-columns';
+import { fontOf, measureTextWidth } from '../../shared/util/text-width';
 
 interface MenuContext {
   selectedRows: SignupListItem[];
@@ -144,6 +149,8 @@ export class SignupListPage implements OnInit {
   private readonly menu = inject(ContextMenuService);
   private readonly confirmDialog = inject(ConfirmDialogService);
   private readonly state = inject(SignupSearchState);
+  // 自動欄寬要在表格畫出來之後才量得到字型 → afterNextRender 需要 injector（呼叫點已離開注入情境）
+  private readonly injector = inject(Injector);
 
   protected readonly signupTypes = SIGNUP_TYPES;
   protected readonly reportTypes = REPORT_TYPES;
@@ -598,6 +605,7 @@ export class SignupListPage implements OnInit {
       const resp = await this.api.search(this.buildQuery());
       this.results.set(resp.items);
       this.total.set(resp.total);
+      this.autoFitColumns(resp.items);
       this.selectedIds.set(new Set());
       this.clearAnchor(); // 結果換掉了，舊 index 對不上新資料
       this.saveToState();
@@ -656,6 +664,9 @@ export class SignupListPage implements OnInit {
     if (!col.resizable) return;
     event.preventDefault();
     event.stopPropagation();
+    // 抓住指標：拖出視窗、或滑過上層元素時都還收得到 move，且握把的 hover 高亮不會中途消失
+    const handle = event.currentTarget;
+    if (handle instanceof Element) handle.setPointerCapture?.(event.pointerId);
     const startX = event.clientX;
     const startWidth = this.widthOf(col);
     const colId = col.id;
@@ -679,6 +690,39 @@ export class SignupListPage implements OnInit {
 
   protected resetColumnWidths(): void {
     this.columnWidths.set({});
+  }
+
+  /**
+   * 依搜尋結果重算 SIGNUP_AUTO_FIT_COLUMNS 的欄寬（表頭字 + 所有資料列取最寬），
+   * 對齊舊系統 `DataGridViewAutoSizeColumnMode.AllCells`。
+   *
+   * 量測用 canvas measureText，字型從表頭元素取（資料列同字級、字重較細故覆寫為 400）；
+   * 表格在 loading 期間不在 DOM 上，故排到下一次 render 之後才量。
+   */
+  private autoFitColumns(items: SignupListItem[]): void {
+    afterNextRender(
+      () => {
+        const header = this.headerInner?.nativeElement;
+        if (!header) return; // 無結果時不畫表格 → 沒東西可量，維持原欄寬
+        const labelFont = fontOf(header);
+        const cellFont = fontOf(header, '400');
+
+        const measure = (text: string, kind: 'label' | 'cell') =>
+          measureTextWidth(text, kind === 'label' ? labelFont : cellFont);
+
+        const next: Record<string, number> = {};
+        for (const id of SIGNUP_AUTO_FIT_COLUMNS) {
+          const col = SIGNUP_COLUMNS.find((c) => c.id === id);
+          if (!col) continue;
+          const width = computeAutoFitWidth(col, items, measure);
+          if (width != null) next[id] = width; // null＝量不到（無 canvas context）→ 維持原欄寬
+        }
+        if (Object.keys(next).length > 0) {
+          this.columnWidths.update((w) => ({ ...w, ...next }));
+        }
+      },
+      { injector: this.injector },
+    );
   }
 
   // ──────────── Selection ────────────
