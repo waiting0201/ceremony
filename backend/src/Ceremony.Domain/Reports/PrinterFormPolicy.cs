@@ -39,6 +39,11 @@ public static class PrinterFormPolicy
 
         /// <summary>找到同名表單，但尺寸不符。</summary>
         SkipSizeMismatch,
+
+        /// <summary>
+        /// 表單建好了、尺寸也對，但驅動沒把它列進可選紙張清單（<see cref="PrinterFormMatcher.FormMatch.NotListed"/>）。
+        /// </summary>
+        SkipNotListed,
     }
 
     /// <summary>
@@ -57,6 +62,12 @@ public static class PrinterFormPolicy
     /// </item>
     /// <item>
     /// <b>NotFound</b>：本來就沒東西可選（現況即如此，這裡只是把它寫成明確的一格）。
+    /// </item>
+    /// <item>
+    /// <b>NotListed</b>（2026-08-29）：表單存在且尺寸正確，但驅動的可選紙張清單裡沒有它
+    /// ⇒ **我們拿不到 <c>dmPaperSize</c> 要的表單 ID，想寫也寫不了**。所以它與 NotFound 一樣是 Skip，
+    /// 差別**完全在於要告訴現場什麼**：NotFound 是「去建表單」，NotListed 是「表單沒問題，
+    /// 去做表單至紙匣指派」。合併成同一格就等於把現場推去重建一張已經建對的表單。
     /// </item>
     /// <item>
     /// <b>SizeMismatch</b>：<b>2026-08-06 推翻 2026-08-04 的決定</b>。原本的理由是「選錯尺寸的同名表單
@@ -78,6 +89,7 @@ public static class PrinterFormPolicy
             PrinterFormMatcher.FormMatch.Exact => FormApplyDecision.Apply,
             PrinterFormMatcher.FormMatch.SizeMismatch => FormApplyDecision.SkipSizeMismatch,
             PrinterFormMatcher.FormMatch.NotFound => FormApplyDecision.SkipNotFound,
+            PrinterFormMatcher.FormMatch.NotListed => FormApplyDecision.SkipNotListed,
             _ => FormApplyDecision.SkipNotFound,
         };
     }
@@ -95,6 +107,7 @@ public static class PrinterFormPolicy
         FormApplyDecision.SkipVirtualPrinter => "skipped-virtual",
         FormApplyDecision.SkipNotFound => "not-found",
         FormApplyDecision.SkipSizeMismatch => "mismatch",
+        FormApplyDecision.SkipNotListed => "not-listed",
         _ => throw new ArgumentOutOfRangeException(
             nameof(decision), decision, "Apply 的結果要看實際寫入成敗，不由本函式決定"),
     };

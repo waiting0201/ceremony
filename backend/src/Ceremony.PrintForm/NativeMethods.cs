@@ -76,6 +76,42 @@ internal static class NativeMethods
     internal static extern int DocumentProperties(
         IntPtr hWnd, IntPtr hPrinter, string pDeviceName, IntPtr pDevModeOutput, IntPtr pDevModeInput, int fMode);
 
+    /// <summary>
+    /// <c>FORM_INFO_1</c>——列印伺服器上的一張表單。<c>Size</c> 與 <c>ImageableArea</c> 的單位是**微米**。
+    /// </summary>
+    /// <remarks>
+    /// 這是「列印伺服器內容 → 表單」那份清單，與 <c>DeviceCapabilities(DC_PAPERNAMES)</c>
+    /// 回的**驅動可選紙張**是兩份不同的東西。差異的意義見
+    /// <c>PrinterFormMatcher.FormMatch.NotListed</c>。
+    /// </remarks>
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    internal struct FORM_INFO_1
+    {
+        internal uint Flags;
+        [MarshalAs(UnmanagedType.LPWStr)]
+        internal string pName;
+        internal int SizeCx;
+        internal int SizeCy;
+        internal int ImageableLeft;
+        internal int ImageableTop;
+        internal int ImageableRight;
+        internal int ImageableBottom;
+    }
+
+    /// <summary>
+    /// 列出列印伺服器上的表單。兩段式呼叫：先給 0 拿 <paramref name="pcbNeeded"/>，再配置重呼。
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ 這支走的是 **spooler**，不是驅動——它不會叫起驅動的設定元件，所以不受決策 9d
+    /// 「出過事的印表機一次都不要再碰」那條顧慮影響（那條擋的是 <c>DocumentProperties</c> /
+    /// <c>DeviceCapabilities</c> 這類會進驅動的呼叫）。即使如此，呼叫端仍只在**比對失敗時**才用它，
+    /// 正常路徑一次都不會多呼叫。
+    /// </remarks>
+    [DllImport("winspool.drv", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "EnumFormsW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool EnumForms(
+        IntPtr hPrinter, int Level, IntPtr pForm, int cbBuf, out int pcbNeeded, out int pcReturned);
+
     /// <summary>Level 9 時 pPrinter 指向 PRINTER_INFO_9（單一欄位：pDevMode）。</summary>
     [DllImport("winspool.drv", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "SetPrinterW")]
     [return: MarshalAs(UnmanagedType.Bool)]

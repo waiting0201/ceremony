@@ -35,6 +35,15 @@ public static class PrinterFormMatcher
     /// <summary>驅動回報的一張表單。WidthMm/HeightMm 由呼叫端從 1/100 吋換算而來。</summary>
     public readonly record struct DriverForm(string Name, short Kind, double WidthMm, double HeightMm);
 
+    /// <summary>
+    /// 列印伺服器上的一張表單（<c>EnumForms</c>）。WidthMm/HeightMm 由呼叫端從微米換算而來。
+    /// </summary>
+    /// <remarks>
+    /// **與 <see cref="DriverForm"/> 是兩份不同的清單，這正是重點**——見 <see cref="FormMatch.NotListed"/>。
+    /// 沒有 <c>Kind</c>：伺服器表單不帶驅動的 <c>dmPaperSize</c> 表單 ID，那也正是它選不了的原因。
+    /// </remarks>
+    public readonly record struct ServerForm(string Name, double WidthMm, double HeightMm);
+
     public enum FormMatch
     {
         /// <summary>找到同名表單，尺寸也在容差內。</summary>
@@ -43,8 +52,28 @@ public static class PrinterFormMatcher
         /// <summary>找到同名表單，但尺寸不符（多半是舊系統留下的錯誤 form）。</summary>
         SizeMismatch,
 
-        /// <summary>驅動沒有同名表單。</summary>
+        /// <summary>驅動的可選紙張清單裡沒有同名表單，列印伺服器上也沒有——就是真的沒建。</summary>
         NotFound,
+
+        /// <summary>
+        /// **表單建好了、尺寸也對，但驅動沒有把它列進可選紙張清單。**
+        /// </summary>
+        /// <remarks>
+        /// 2026-08-29 現場回報的形狀：使用者在「列印伺服器內容 → 表單」建了六張，
+        /// 但程式只讀得到其中兩張，而且**會隨「列印喜好設定」目前選哪張紙而變**——
+        /// 喜好設定選薦牌就讀得到薦牌、改選普桌就換成讀得到普桌。
+        ///
+        /// 原因是兩份清單不同：我們比對的是 <c>DeviceCapabilities(DC_PAPERNAMES)</c>，
+        /// 那只包含**驅動內建的紙張 ＋ 已做「表單至紙匣指派」的 ＋ 目前被選為喜好設定的那一張**；
+        /// 而「列印喜好設定」的紙張下拉是驅動自己的 UI，走另一條路，所以那裡六張全看得到。
+        /// 使用者因此看到的是「明明建了、下拉選得到，系統卻說沒有」。
+        ///
+        /// 分出這一格**不會**讓那張紙變得選得到（沒有 <c>Kind</c> 就寫不進 <c>dmPaperSize</c>），
+        /// 它解決的是另一件事：<see cref="NotFound"/> 的訊息會叫現場去「建立表單」，
+        /// 而表單明明已經建好——重建幾次都一樣。這一格讓訊息改指向真正該做的動作
+        /// （印表機內容 → 裝置設定 → 表單至紙匣指派）。
+        /// </remarks>
+        NotListed,
     }
 
     /// <param name="Match">比對結果。</param>
@@ -92,5 +121,54 @@ public static class PrinterFormMatcher
         }
 
         return new MatchResult(FormMatch.NotFound, size.FormName, null, 0, 0);
+    }
+
+    /// <summary>
+    /// 用列印伺服器的表單清單把 <see cref="FormMatch.NotFound"/> 再分一次類。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// **只在驅動清單找不到時才有事做**，其餘結果原樣回傳——驅動清單裡有的那張才是真正選得到的，
+    /// 伺服器清單不該有機會推翻它。
+    /// </para>
+    /// <para>
+    /// 三種分法對應三個完全不同的現場動作，這正是分開的理由：
+    /// <list type="bullet">
+    /// <item><b>伺服器也沒有</b> → 維持 <see cref="FormMatch.NotFound"/>：照 runbook **建立表單**。</item>
+    /// <item><b>伺服器有、尺寸不符</b> → <see cref="FormMatch.SizeMismatch"/>：**重建**那張表單。
+    /// 尺寸錯是更該先修的問題，指派紙匣也救不了它，所以優先於 NotListed。</item>
+    /// <item><b>伺服器有、尺寸也對</b> → <see cref="FormMatch.NotListed"/>：表單沒問題，
+    /// 要做的是**表單至紙匣指派**（或本次自己在對話框選紙）。</item>
+    /// </list>
+    /// </para>
+    /// <para>
+    /// 回傳的 <c>Form</c> 一律是 null：伺服器表單沒有驅動的表單 ID，拿不到 <c>Kind</c> 就寫不進
+    /// <c>dmPaperSize</c>。**這支函式改的是我們怎麼「說」，不是我們能怎麼「做」。**
+    /// </para>
+    /// </remarks>
+    /// <exception cref="ArgumentException">reportType 不在 ReportPageSizes 表內。</exception>
+    public static MatchResult Refine(
+        string? reportType, MatchResult driverResult, IReadOnlyList<ServerForm> serverForms)
+    {
+        if (!ReportPageSizes.TryGet(reportType, out var size))
+            throw new ArgumentException($"未知的報表類型：{reportType}", nameof(reportType));
+
+        ArgumentNullException.ThrowIfNull(serverForms);
+
+        if (driverResult.Match != FormMatch.NotFound) return driverResult;
+
+        foreach (var form in serverForms)
+        {
+            // 與驅動清單同一套序數比對：這是同一個名字契約的兩份來源。
+            if (!string.Equals(form.Name, size.FormName, StringComparison.Ordinal)) continue;
+
+            var dw = form.WidthMm - size.WidthMm;
+            var dh = form.HeightMm - size.HeightMm;
+            var ok = Math.Abs(dw) <= ToleranceMm && Math.Abs(dh) <= ToleranceMm;
+            return new MatchResult(
+                ok ? FormMatch.NotListed : FormMatch.SizeMismatch, size.FormName, null, dw, dh);
+        }
+
+        return driverResult;
     }
 }

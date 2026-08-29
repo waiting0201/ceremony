@@ -240,6 +240,23 @@ internal static class DialogPrinter
 
         var forms = PrinterFormApplier.ReadDriverForms(settings);
         var match = PrinterFormMatcher.Match(reportType, forms);
+
+        // 與 PrinterFormApplier.Apply 同一步：驅動說沒有時再問一次 spooler，把「沒建」與
+        // 「建了但驅動沒列出」分開（見 PrinterFormMatcher.FormMatch.NotListed）。兩條路徑的
+        // 分類必須一致，否則現場同一台機器會依「用哪條路印」得到兩種不同的說法。
+        if (match.Match == PrinterFormMatcher.FormMatch.NotFound)
+        {
+            try
+            {
+                match = PrinterFormMatcher.Refine(
+                    reportType, match, PrinterFormApplier.ReadServerForms(settings.PrinterName));
+            }
+            catch
+            {
+                // 純診斷分類，失敗就維持 not-found。
+            }
+        }
+
         var decision = PrinterFormPolicy.Decide(match.Match, IsVirtual(settings));
 
         if (decision != PrinterFormPolicy.FormApplyDecision.Apply)

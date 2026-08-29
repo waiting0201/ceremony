@@ -238,6 +238,10 @@ export function printFormNoticeForDialog(o: PrintDialogOutcome): string | null {
   if (o.formResult === 'not-found') {
     return `這台印表機沒有${form}紙張設定，請在列印視窗自己選紙`;
   }
+  if (o.formResult === 'not-listed') {
+    // 表單建對了，只是驅動沒把它列進可選紙張 ⇒ 講「沒有這張紙」會讓現場去重建，白做。
+    return `紙張${form}已建立但這台印表機沒有列出它（請在印表機內容→裝置設定做「表單至紙匣指派」），本次請在列印視窗自己選紙`;
+  }
   if (o.formResult === 'mismatch') {
     return `紙張${form}的尺寸與報表不符、未自動選用（請依 IT 手冊重建），請在列印視窗自己選紙`;
   }

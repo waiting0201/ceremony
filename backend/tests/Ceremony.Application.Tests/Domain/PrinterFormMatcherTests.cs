@@ -158,4 +158,85 @@ public sealed class PrinterFormMatcherTests
 
         act.Should().Throw<ArgumentException>();
     }
+
+    // ───────────────── Refine：驅動清單找不到時，再問一次列印伺服器 ─────────────────
+    //
+    // 2026-08-29 現場：使用者在「列印伺服器內容 → 表單」建了六張，程式卻只讀得到兩張，
+    // 而且**會隨「列印喜好設定」目前選哪張紙而變**。原因是我們比對的 DC_PAPERNAMES 只含
+    // 驅動內建 ＋ 已做紙匣指派 ＋ 目前選中的那一張。Refine 不會讓那張紙變得選得到
+    // （沒有 Kind 就寫不進 dmPaperSize），它只是把「沒建」與「建了但驅動沒列出」分開講。
+
+    private static PrinterFormMatcher.ServerForm Server(string name, double wMm, double hMm)
+        => new(name, wMm, hMm);
+
+    /// <summary>現場那台的形狀：驅動只列得出資料卡與普桌資料卡，伺服器上六張都在。</summary>
+    private static readonly PrinterFormMatcher.ServerForm[] AllSixOnServer =
+    [
+        Server("資料卡", 210, 148),
+        Server("普桌資料卡", 210, 148),
+        Server("薦牌", 115, 255),
+        Server("收據", 210, 297),
+        Server("文牒", 365, 262),
+        Server("普桌", 210, 296),
+    ];
+
+    [Fact]
+    public void Refine_reports_not_listed_when_the_form_exists_on_the_server_but_the_driver_omits_it()
+    {
+        // 驅動只回報資料卡 ⇒ 薦牌是 NotFound；但伺服器上薦牌建得好好的、尺寸也對。
+        var driver = PrinterFormMatcher.Match("tablet", [Form("資料卡", 827, 583)]);
+        driver.Match.Should().Be(PrinterFormMatcher.FormMatch.NotFound);
+
+        var refined = PrinterFormMatcher.Refine("tablet", driver, AllSixOnServer);
+
+        refined.Match.Should().Be(
+            PrinterFormMatcher.FormMatch.NotListed,
+            "表單建對了，該做的是紙匣指派而不是重建");
+        refined.FormName.Should().Be("薦牌");
+        refined.Form.Should().BeNull("伺服器表單沒有驅動的表單 ID，拿不到 Kind 就寫不進 dmPaperSize");
+    }
+
+    [Fact]
+    public void Refine_keeps_not_found_when_the_server_has_no_such_form()
+    {
+        var driver = PrinterFormMatcher.Match("tablet", []);
+
+        var refined = PrinterFormMatcher.Refine("tablet", driver, [Server("資料卡", 210, 148)]);
+
+        refined.Match.Should().Be(PrinterFormMatcher.FormMatch.NotFound, "這才是真的沒建，訊息要叫他去建");
+    }
+
+    [Fact]
+    public void Refine_reports_mismatch_when_the_server_form_has_the_wrong_size()
+    {
+        // 舊系統留下的薦牌是 254.0mm（現在要 255）——尺寸錯是更該先修的問題，
+        // 指派紙匣也救不了它，所以優先於 NotListed。
+        var driver = PrinterFormMatcher.Match("tablet", []);
+
+        var refined = PrinterFormMatcher.Refine("tablet", driver, [Server("薦牌", 115.1, 254.0)]);
+
+        refined.Match.Should().Be(PrinterFormMatcher.FormMatch.SizeMismatch);
+        refined.HeightDiffMm.Should().BeApproximately(-1.0, 0.01);
+    }
+
+    [Fact]
+    public void Refine_never_overrides_a_driver_hit()
+    {
+        // 驅動清單裡有的那張才是真正選得到的——伺服器清單不該有機會推翻它。
+        var driver = PrinterFormMatcher.Match("datacard", [Form("資料卡", 827, 583, kind: 301)]);
+        driver.Match.Should().Be(PrinterFormMatcher.FormMatch.Exact);
+
+        var refined = PrinterFormMatcher.Refine("datacard", driver, []);
+
+        refined.Should().Be(driver);
+    }
+
+    [Fact]
+    public void Refine_does_not_downgrade_a_size_mismatch_found_in_the_driver_list()
+    {
+        var driver = PrinterFormMatcher.Match("tablet", [Form("薦牌", 453, 1000)]);
+        driver.Match.Should().Be(PrinterFormMatcher.FormMatch.SizeMismatch);
+
+        PrinterFormMatcher.Refine("tablet", driver, AllSixOnServer).Should().Be(driver);
+    }
 }

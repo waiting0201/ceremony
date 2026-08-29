@@ -97,6 +97,22 @@ internal static class PrinterFormApplier
         }
 
         var match = PrinterFormMatcher.Match(reportType, forms);
+
+        // 驅動說「沒有這張紙」時再問一次 spooler：**表單可能建好好的，只是驅動沒把它列進來**
+        // （2026-08-29 現場，見 PrinterFormMatcher.FormMatch.NotListed）。
+        // 只在這條路上多呼叫一次，正常情況（exact）完全不碰。
+        if (match.Match == PrinterFormMatcher.FormMatch.NotFound)
+        {
+            try
+            {
+                match = PrinterFormMatcher.Refine(reportType, match, ReadServerForms(printerName));
+            }
+            catch
+            {
+                // 純診斷分類，失敗就維持 not-found——絕不讓它影響列印本身。
+            }
+        }
+
         var decision = PrinterFormPolicy.Decide(match.Match, isVirtual);
 
         // 不寫入的三條路徑一律在這裡結束：Prev 是 null ⇒ 呼叫端不會寫還原 journal ⇒
@@ -163,6 +179,59 @@ internal static class PrinterFormApplier
         {
             list.Add(new PrinterFormMatcher.DriverForm(
                 p.PaperName, (short)p.RawKind, p.Width * 25.4 / 100.0, p.Height * 25.4 / 100.0));
+        }
+
+        return list;
+    }
+
+    /// <summary>
+    /// 列印伺服器上的表單清單（<c>EnumForms</c>）。取不到就回空清單。
+    /// </summary>
+    /// <remarks>
+    /// **與 <see cref="ReadDriverForms"/> 是兩份不同的清單**，這正是它存在的理由：
+    /// 使用者在「列印伺服器內容 → 表單」建的自訂表單會出現在這裡，卻不一定出現在
+    /// 驅動的可選紙張清單裡（見 <see cref="PrinterFormMatcher.FormMatch.NotListed"/>）。
+    ///
+    /// 回空清單而不丟例外：這支的用途純粹是把「沒建」與「建了但驅動沒列出」分開講，
+    /// 分不出來的話維持現況（<c>not-found</c>）就好，不值得為它中斷列印。
+    ///
+    /// <c>FORM_INFO_1.Size</c> 的單位是微米 ⇒ ÷1000 換 mm，與
+    /// <see cref="PrinterFormMatcher.ToleranceMm"/> 同一個單位。
+    /// </remarks>
+    internal static List<PrinterFormMatcher.ServerForm> ReadServerForms(string printerName)
+    {
+        var list = new List<PrinterFormMatcher.ServerForm>();
+
+        var defaults = new NativeMethods.PRINTER_DEFAULTS { DesiredAccess = NativeMethods.PRINTER_ACCESS_USE };
+        if (!NativeMethods.OpenPrinter(printerName, out var hPrinter, ref defaults)) return list;
+
+        try
+        {
+            // 兩段式：先問要多大。回 false + needed==0 ＝ 這台真的一張表單都沒有。
+            NativeMethods.EnumForms(hPrinter, 1, IntPtr.Zero, 0, out int needed, out _);
+            if (needed <= 0) return list;
+
+            var buf = Marshal.AllocHGlobal(needed);
+            try
+            {
+                if (!NativeMethods.EnumForms(hPrinter, 1, buf, needed, out _, out int count)) return list;
+
+                int stride = Marshal.SizeOf<NativeMethods.FORM_INFO_1>();
+                for (int i = 0; i < count; i++)
+                {
+                    var f = Marshal.PtrToStructure<NativeMethods.FORM_INFO_1>(IntPtr.Add(buf, i * stride));
+                    if (string.IsNullOrEmpty(f.pName)) continue;
+                    list.Add(new PrinterFormMatcher.ServerForm(f.pName, f.SizeCx / 1000.0, f.SizeCy / 1000.0));
+                }
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buf);
+            }
+        }
+        finally
+        {
+            NativeMethods.ClosePrinter(hPrinter);
         }
 
         return list;

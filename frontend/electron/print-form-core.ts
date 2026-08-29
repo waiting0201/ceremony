@@ -16,6 +16,10 @@ const HELPER_RESULTS = [
   'exact',
   'mismatch',
   'not-found',
+  // 2026-08-29 起：表單建好了、尺寸也對，但驅動沒把它列進可選紙張清單 ⇒ 我們拿不到表單 ID。
+  // 與 not-found 的差別完全在「要叫現場做什麼」（建表單 vs 表單至紙匣指派）。
+  // 見 C# 的 PrinterFormMatcher.FormMatch.NotListed。
+  'not-listed',
   'skipped-virtual',
   // 2026-08-08 起：寫入前先做一次 DEVMODE → PrintTicket 轉換，轉不過（或檢查跑不起來）就不寫。
   // 見 C# 的 PrintTicketPreflight 與 docs/blueprints/print-channel-electron.md 決策 9c。
@@ -220,6 +224,12 @@ export function viewerTitle(r: FormApplyResult): string {
   }
   if (r.result === 'not-found') {
     return `列印預覽 — ⚠ 印表機沒有「${r.form}」紙張設定，請在列印對話框手動選紙`;
+  }
+  if (r.result === 'not-listed') {
+    // 表單是對的——**不要**叫他去重建，那正是 2026-08-29 之前這句話造成的白工。
+    // 現場能做的兩件事：這次自己選紙（立刻可行），或做一次紙匣指派（一勞永逸）。
+    // 「裝置設定」是驅動 UI 的固定字串，寫出來現場才找得到那一頁。
+    return `列印預覽 — ⚠ 紙張「${r.form}」已建立但這台印表機沒有列出它（請在印表機內容→裝置設定做「表單至紙匣指派」），本次請在列印對話框手動選紙`;
   }
   if (
     r.result === 'skipped-printticket-reject' ||
