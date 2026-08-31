@@ -71,3 +71,27 @@
   justify-content: center;
   padding: 0;
 }
+
+/* 續載（2026-08-31）：與報名維護同一套視覺，讓兩頁的行為看起來就是同一件事 */
+.results-card {
+  .results-header .loaded-summary {
+    color: var(--c-text-secondary);
+  }
+
+  .vgrid-zone { position: relative; }
+
+  /* 疊在表格底部，不佔版面高度（否則每載一批畫面都會抖一下） */
+  .load-more-hint {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 4px var(--space-md);
+    text-align: center;
+    color: var(--c-text-secondary);
+    font-size: var(--font-size-sm);
+    background: var(--c-bg-darker);
+    border-top: 1px solid var(--c-border-soft);
+    pointer-events: none;
+  }
+}

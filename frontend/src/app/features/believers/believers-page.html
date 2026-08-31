@@ -32,6 +32,9 @@
   <section class="results-card">
     <div class="results-header">
       <span class="count">共 {{ total() }} 筆</span>
+      @if (hasMore()) {
+        <span class="loaded-summary">已載入 {{ results().length }} 筆（往下捲繼續載入）</span>
+      }
     </div>
     @if (searching()) {
       <div class="hint">搜尋中…</div>
@@ -102,6 +105,9 @@
             }
           </div>
         </cdk-virtual-scroll-viewport>
+        @if (loadingMore()) {
+          <div class="load-more-hint">載入中…</div>
+        }
       </div>
     }
   </section>

@@ -220,4 +220,81 @@ public sealed class BatchReportHandlerTests
         await act.Should().ThrowAsync<DomainException>()
             .Where(e => e.ErrorCode == "BATCH_NO_SIGNUPS" && e.Message == "查無符合條件的報名資料");
     }
+
+    // ── 第三種選取模式：依搜尋條件（2026-08-31，搭配報名搜尋分頁續載） ──
+
+    [Fact]
+    public async Task SearchQuery_resolves_via_SearchAllAsync_not_paged_search()
+    {
+        // 走 SearchAllAsync（無上限）是這個模式的重點：被分頁截斷就是少印，而使用者看不出來
+        var signups = new[] { Make(1), Make(2), Make(3) };
+        _repo.Setup(r => r.SearchAllAsync(It.IsAny<SignupSearchQuery>(), It.IsAny<CancellationToken>()))
+             .ReturnsAsync(signups);
+
+        var plan = await Sut().ResolveAsync(
+            new BatchReportRequest("datacard", SearchQuery: new SignupSearchQuery(Year: 115)));
+
+        plan.Signups.Should().HaveCount(3);
+        plan.FileName.Should().Be("batch-datacard-search-3.pdf");
+        _repo.Verify(r => r.SearchAsync(It.IsAny<SignupSearchQuery>(), It.IsAny<CancellationToken>()), Times.Never);
+        _repo.Verify(r => r.SearchByNumberRangeAsync(It.IsAny<SignupRangeQuery>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SearchQuery_without_number_range_does_not_throw()
+    {
+        // 「編號錯誤」的驗證原本是 !useIds 就檢查；加了第三種模式後必須放寬，否則全選列印永遠被擋
+        _repo.Setup(r => r.SearchAllAsync(It.IsAny<SignupSearchQuery>(), It.IsAny<CancellationToken>()))
+             .ReturnsAsync([Make(1)]);
+
+        var act = () => Sut().ResolveAsync(
+            new BatchReportRequest("datacard", SearchQuery: new SignupSearchQuery(SearchKey: "陳", ScopeName: true)));
+
+        await act.Should().NotThrowAsync();
+    }
+
+    [Fact]
+    public async Task SignupIds_takes_priority_over_SearchQuery()
+    {
+        // 向後相容鎖：既有的勾選列印不因為新模式而改道
+        _repo.Setup(r => r.SearchByIdsAsync(It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<CancellationToken>()))
+             .ReturnsAsync([Make(1)]);
+
+        await Sut().ResolveAsync(new BatchReportRequest(
+            "datacard", SignupIds: [Guid.NewGuid()], SearchQuery: new SignupSearchQuery(Year: 115)));
+
+        _repo.Verify(r => r.SearchByIdsAsync(It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<CancellationToken>()), Times.Once);
+        _repo.Verify(r => r.SearchAllAsync(It.IsAny<SignupSearchQuery>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SearchQuery_is_normalized_before_hitting_repository()
+    {
+        // 匯出/列印與搜尋必須是同一組 WHERE，否則「畫面 100 筆、印出來 98 張」
+        SignupSearchQuery? captured = null;
+        _repo.Setup(r => r.SearchAllAsync(It.IsAny<SignupSearchQuery>(), It.IsAny<CancellationToken>()))
+             .Callback<SignupSearchQuery, CancellationToken>((q, _) => captured = q)
+             .ReturnsAsync([Make(1)]);
+
+        await Sut().ResolveAsync(new BatchReportRequest(
+            "datacard",
+            SearchQuery: new SignupSearchQuery(SignupType: -1, CeremonyCategoryId: Guid.Empty, NumberStart: 0)));
+
+        captured!.SignupType.Should().BeNull();
+        captured.CeremonyCategoryId.Should().BeNull();
+        captured.NumberStart.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task SearchQuery_no_match_throws_BATCH_NO_SIGNUPS()
+    {
+        _repo.Setup(r => r.SearchAllAsync(It.IsAny<SignupSearchQuery>(), It.IsAny<CancellationToken>()))
+             .ReturnsAsync([]);
+
+        var act = () => Sut().ResolveAsync(
+            new BatchReportRequest("datacard", SearchQuery: new SignupSearchQuery(Year: 999)));
+
+        await act.Should().ThrowAsync<DomainException>()
+            .Where(e => e.ErrorCode == "BATCH_NO_SIGNUPS" && e.Message == "查無符合條件的報名資料");
+    }
 }

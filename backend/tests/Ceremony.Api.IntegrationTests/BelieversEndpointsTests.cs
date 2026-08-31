@@ -89,6 +89,56 @@ public sealed class BelieversEndpointsTests(CeremonyApiFactory factory) : IClass
         created!.Id.Should().NotBe(Guid.Empty);
     }
 
+    /// <summary>
+    /// 同名信眾下的分頁全序：<c>ORDER BY b.Name</c> 少了 <c>BelieverID</c> tiebreaker 就會漏列/重複列。
+    /// </summary>
+    /// <remarks>
+    /// signups 的排序鍵至少還有編號，believers 只有 <c>Name</c>——而同名信眾是常態，
+    /// 所以這裡刻意種三筆**完全同名**的資料，是本專案分頁最脆弱的一個角落。
+    /// </remarks>
+    [Fact]
+    public async Task GET_believers_paging_is_stable_across_duplicate_names()
+    {
+        var client = await CreateAuthedClientAsync();
+        var name = $"itest_pg_{DateTime.UtcNow:yyMMddHHmmssfff}";
+        var created = new List<Guid>();
+
+        try
+        {
+            for (var i = 0; i < 3; i++)
+            {
+                var resp = await client.PostAsJsonAsync("/api/v1/believers", new BelieverUpsertRequest(
+                    EmployeeType: 1, Name: name, MailAddress: "整合測試地址"));
+                resp.StatusCode.Should().Be(HttpStatusCode.Created);
+                created.Add((await resp.Content.ReadFromJsonAsync<BelieverListItem>())!.Id);
+            }
+
+            async Task<BelieverListResponse> PageAsync(string extra)
+                => (await (await client.GetAsync($"/api/v1/believers?name={name}&{extra}"))
+                    .Content.ReadFromJsonAsync<BelieverListResponse>())!;
+
+            var whole = await PageAsync("page=1&pageSize=50");
+            whole.Total.Should().Be(3);
+            whole.Items.Should().HaveCount(3);
+
+            var walked = new List<Guid>();
+            for (var page = 1; page <= 3; page++)
+            {
+                var batch = await PageAsync($"page={page}&pageSize=1");
+                if (page > 1) batch.Total.Should().BeNull(because: "第二批之後刻意不重算 total");
+                walked.AddRange(batch.Items.Select(i => i.Id));
+            }
+
+            walked.Should().OnlyHaveUniqueItems(because: "同名也不該重複回同一列");
+            walked.Should().Equal(whole.Items.Select(i => i.Id), because: "同名也不該漏列或亂序");
+        }
+        finally
+        {
+            foreach (var id in created)
+                await client.DeleteAsync($"/api/v1/believers/{id}");
+        }
+    }
+
     [Fact]
     public async Task GET_believers_searchKey_finds_believer_with_no_signup_by_name_or_deadName()
     {

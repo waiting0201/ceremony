@@ -4,7 +4,7 @@ using Ceremony.Domain.Exceptions;
 namespace Ceremony.Application.Reports;
 
 /// <summary>
-/// 批次列印的「選取」：按編號範圍或勾選的 id 查出要印哪些報名。
+/// 批次列印的「選取」：按編號範圍、勾選的 id、或搜尋條件查出要印哪些報名。
 /// </summary>
 /// <remarks>
 /// Legacy: SignupForm.cs:447-653 (btnPrint_Click)
@@ -26,14 +26,16 @@ public sealed class BatchReportHandler(ISignupRepository repo)
     /// </exception>
     public async Task<BatchReportPlan> ResolveAsync(BatchReportRequest req, CancellationToken ct = default)
     {
-        // 兩種選取模式：SignupIds（勾選的任意幾筆，不論編號是否連續）優先於編號區間
+        // 三種選取模式，優先序 SignupIds > SearchQuery > 編號區間。
+        // SignupIds 維持最高優先序＝既有兩種模式的行為逐字不變（向後相容）。
         var useIds = req.SignupIds is { Count: > 0 };
+        var useSearch = !useIds && req.SearchQuery is not null;
 
         // 編號區間（2026-07-31）：只填一端＝該端當起也當迄，只印那一筆編號；兩端皆空才算「編號錯誤」。
         var numberStart = req.NumberStart ?? req.NumberEnd;
         var numberEnd = req.NumberEnd ?? req.NumberStart;
 
-        if (!useIds && (numberStart is null || numberEnd is null || numberEnd < numberStart))
+        if (!useIds && !useSearch && (numberStart is null || numberEnd is null || numberEnd < numberStart))
             throw new DomainException("VALIDATION_INVALID", "編號錯誤");
 
         var reportType = (req.ReportType ?? string.Empty).Trim().ToLowerInvariant();
@@ -47,6 +49,16 @@ public sealed class BatchReportHandler(ISignupRepository repo)
         {
             signups = await repo.SearchByIdsAsync(req.SignupIds!, ct);
             fileName = $"batch-{reportType}-selected-{signups.Count}.pdf";
+        }
+        else if (useSearch)
+        {
+            // 「選取符合條件的全部 N 筆」→ 前端不送 id 陣列（可能上萬筆），改送搜尋條件由後端重查。
+            // 必須走 SearchAllAsync（無上限）：這條路徑被分頁截斷就是少印，而使用者看不出來。
+            // ⚠️ 輸出順序刻意是**列表順序**（Year, CeremonySort, NumberTitle, Number, SignupID），
+            // 不是另外兩種模式的 ORDER BY Number：全選可跨年份/跨法會，單純依 Number 會把不同法會的
+            // 編號序列交錯成無意義的疊法；使用者的心智模型是「印我看到的那些、照我看到的順序」。
+            signups = await repo.SearchAllAsync(SignupQueryNormalizer.Normalize(req.SearchQuery!), ct);
+            fileName = $"batch-{reportType}-search-{signups.Count}.pdf";
         }
         else
         {
@@ -78,4 +90,7 @@ public sealed record BatchReportRequest(
     bool YearGte = false,
     Guid? CeremonyCategoryId = null,
     int? SignupType = null,
-    IReadOnlyList<Guid>? SignupIds = null);
+    IReadOnlyList<Guid>? SignupIds = null,
+    // 「選取符合條件的全部 N 筆」模式：前端送搜尋條件、後端重查（2026-08-31）。
+    // 存在的理由是報名搜尋改成分頁續載後，前端手上不再有完整的 id 集合。
+    SignupSearchQuery? SearchQuery = null);

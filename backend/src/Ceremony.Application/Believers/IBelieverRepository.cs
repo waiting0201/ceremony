@@ -2,7 +2,8 @@ namespace Ceremony.Application.Believers;
 
 public interface IBelieverRepository
 {
-    Task<IReadOnlyList<BelieverListItem>> SearchAsync(BelieverSearchQuery query, CancellationToken ct = default);
+    /// <summary>信眾搜尋，**一律分頁**（page/pageSize 取自 query，呼叫端須先 clamp）。</summary>
+    Task<BelieverPage> SearchAsync(BelieverSearchQuery query, CancellationToken ct = default);
 
     Task<BelieverListItem?> GetByIdAsync(Guid id, CancellationToken ct = default);
 

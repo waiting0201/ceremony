@@ -38,7 +38,10 @@ public sealed class SignupsEndpointsTests(CeremonyApiFactory factory) : IClassFi
         var body = await resp.Content.ReadFromJsonAsync<SignupListResponse>();
         body.Should().NotBeNull();
         body!.Items.Should().NotBeNull();
-        body.Total.Should().Be(body.Items.Count);
+        body.Page.Should().Be(1);
+        body.Items.Count.Should().BeLessThanOrEqualTo(body.PageSize, because: "一批不會超過 pageSize");
+        body.Total.Should().BeGreaterThanOrEqualTo(body.Items.Count,
+            because: "2026-08-31 起 Total 是符合條件的真總數，不再等於這一批的筆數");
     }
 
     [Fact]
@@ -61,6 +64,113 @@ public sealed class SignupsEndpointsTests(CeremonyApiFactory factory) : IClassFi
         resp.StatusCode.Should().Be(HttpStatusCode.OK);
         var body = await resp.Content.ReadFromJsonAsync<SignupListResponse>();
         body.Should().NotBeNull();
+    }
+
+    /// <summary>
+    /// 分頁的正確性：全序（無漏列/無重複）、total 語意、clamp、sortDesc，以及匯出不被分頁截斷。
+    /// </summary>
+    /// <remarks>
+    /// 2026-08-31 報名搜尋改為捲到底續載。分頁本身不難，難的是「ORDER BY 沒有唯一 tiebreaker
+    /// 就會漏列/重複列」——那是靜默的錯誤，只有逐頁走完再比對集合才驗得出來，所以這裡自己種資料
+    /// （專用年份 995，避開 996 move / 997 insert-shift）而不是靠現有資料。
+    /// </remarks>
+    [Fact]
+    public async Task GET_signups_paging_is_stable_and_export_is_not_truncated()
+    {
+        var client = await AuthedAsync();
+
+        var believerName = $"itest_pg_{DateTime.UtcNow:yyMMddHHmmssfff}";
+        var believerResp = await client.PostAsJsonAsync("/api/v1/believers", new
+        {
+            employeeType = 1,
+            name = believerName,
+            mailAddress = "整合測試地址",
+        });
+        believerResp.StatusCode.Should().Be(HttpStatusCode.Created);
+        var believer = await believerResp.Content.ReadFromJsonAsync<Application.Believers.BelieverListItem>();
+
+        const int year = 995;
+        const int signupType = 1;
+        var ceremonyId = Guid.Parse("18927907-dcad-42b2-8f2a-635c2e0fa98d");  // 春季
+
+        const int seeded = 5;
+        for (var i = 0; i < seeded; i++)
+        {
+            var r = await client.PostAsJsonAsync("/api/v1/signups", new
+            {
+                year,
+                ceremonyCategoryId = ceremonyId,
+                signupType,
+                believerId = believer!.Id,
+                name = $"{believerName}_{i}",
+                mailAddress = "整合測試地址",
+            });
+            r.StatusCode.Should().Be(HttpStatusCode.Created);
+        }
+
+        // 帶上本次執行專屬的姓名關鍵字：年份 995 會累積歷次執行的資料，只靠年份的話「一次取完」
+        // 其實只是前 N 筆，反向比對就會假紅。加了 searchKey 之後這一組恰好是剛種的 5 筆。
+        var group = $"year={year}&ceremonyCategoryId={ceremonyId}&signupType={signupType}"
+                  + $"&searchKey={believerName}&scopeName=true";
+
+        async Task<SignupListResponse> PageAsync(string extra)
+            => (await (await client.GetAsync($"/api/v1/signups?{group}&{extra}"))
+                .Content.ReadFromJsonAsync<SignupListResponse>())!;
+
+        // 1. total 是真總數而非這一批的筆數
+        var first = await PageAsync("page=1&pageSize=2");
+        first.Items.Should().HaveCount(2);
+        first.Page.Should().Be(1);
+        first.PageSize.Should().Be(2);
+        first.Total.Should().Be(seeded, because: "Total 是符合條件的全部，不是這一批");
+
+        // 2. page > 1 不重算 total（省掉每批一次無謂的掃描）
+        var second = await PageAsync("page=2&pageSize=2");
+        second.Total.Should().BeNull(because: "續載時 total 已經定住，第二批之後刻意不算");
+        second.Items.Should().HaveCount(2);
+        second.Items.Select(i => i.Id).Should().NotIntersectWith(first.Items.Select(i => i.Id));
+
+        // 3. 全序：逐頁走完 == 一次取完，且無重複。ORDER BY 少了 SignupID tiebreaker 這條就會紅
+        var whole = await PageAsync($"page=1&pageSize={seeded * 4}");
+        whole.Items.Should().HaveCount(seeded, because: "searchKey 讓這一組就是剛種的那幾筆");
+        var walked = new List<Guid>();
+        for (var page = 1; page <= whole.Items.Count; page++)
+            walked.AddRange((await PageAsync($"page={page}&pageSize=1")).Items.Select(i => i.Id));
+
+        walked.Should().OnlyHaveUniqueItems(because: "分頁不該重複回同一列");
+        walked.Should().BeEquivalentTo(whole.Items.Select(i => i.Id), because: "分頁不該漏列");
+        walked.Should().Equal(whole.Items.Select(i => i.Id), because: "逐頁順序要與一次取完完全一致");
+
+        // 4. 同一頁連打三次結果逐字相同（排序具決定性）
+        var repeats = new List<IReadOnlyList<Guid>>();
+        for (var i = 0; i < 3; i++)
+            repeats.Add((await PageAsync("page=1&pageSize=3")).Items.Select(x => x.Id).ToList());
+        repeats[1].Should().Equal(repeats[0]);
+        repeats[2].Should().Equal(repeats[0]);
+
+        // 5. sortDesc 整組反向
+        var desc = await PageAsync($"page=1&pageSize={seeded * 4}&sortDesc=true");
+        desc.Items.Select(i => i.Id).Should().Equal(whole.Items.Select(i => i.Id).Reverse());
+
+        // 6. pageSize 超範圍被 clamp 而不是回 400
+        var clamped = await PageAsync("page=1&pageSize=99999");
+        clamped.PageSize.Should().Be(SignupQueryNormalizer.MaxPageSize);
+        var zero = await PageAsync("page=0&pageSize=0");
+        zero.Page.Should().Be(1);
+        zero.PageSize.Should().Be(SignupQueryNormalizer.DefaultPageSize);
+
+        // 7. 匯出走 SearchAllAsync，不受 pageSize 影響——這條紅了就代表使用者會拿到少幾筆的 Excel
+        var exportResp = await client.PostAsJsonAsync(
+            "/api/v1/signups/export",
+            new SignupSearchQuery(
+                Year: year, CeremonyCategoryId: ceremonyId, SignupType: signupType,
+                SearchKey: believerName, ScopeName: true, PageSize: 2));
+        exportResp.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using var workbook = new ClosedXML.Excel.XLWorkbook(
+            new MemoryStream(await exportResp.Content.ReadAsByteArrayAsync()));
+        workbook.Worksheet(1).LastRowUsed()!.RowNumber()
+            .Should().Be(whole.Items.Count, because: "匯出無 header row，列數就是筆數；pageSize 不該截斷它");
     }
 
     [Fact]
@@ -344,10 +454,12 @@ public sealed class SignupsEndpointsTests(CeremonyApiFactory factory) : IClassFi
         (await NumberOfAsync(other.Id)).Should().Be(otherNumber, because: "SignupType 不同 = 不同編號序列");
 
         // 6. 超出該群組現有範圍 → 400 VALIDATION_NUMBER_RANGE，且資料完全未動
-        var groupResp = await client.GetAsync($"/api/v1/signups?year={year}&ceremonyCategoryId={ceremonyId}&signupType={signupType}");
+        // sortDesc + pageSize=1 直接讓 DB 給出該群組的最大編號——搜尋分頁後不能再靠「取回整組再 Max」
+        var groupResp = await client.GetAsync(
+            $"/api/v1/signups?year={year}&ceremonyCategoryId={ceremonyId}&signupType={signupType}&sortDesc=true&pageSize=1");
         groupResp.StatusCode.Should().Be(HttpStatusCode.OK);
         var group = (await groupResp.Content.ReadFromJsonAsync<SignupListResponse>())!;
-        var groupMax = group.Items.Max(i => i.Number!.Value);
+        var groupMax = group.Items.Single().Number!.Value;
 
         var overResp = await MoveAsync(s5.Id, groupMax + 1);
         overResp.StatusCode.Should().Be(HttpStatusCode.BadRequest);

@@ -31,9 +31,11 @@ public sealed class BelieversController(
         [FromQuery] string? livingName,
         [FromQuery] string? deadName,
         [FromQuery] string? searchKey,
-        CancellationToken ct)
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = BelieverPaging.DefaultPageSize,
+        CancellationToken ct = default)
     {
-        var query = new BelieverSearchQuery(name, phone, hallName, livingName, deadName, searchKey);
+        var query = new BelieverSearchQuery(name, phone, hallName, livingName, deadName, searchKey, page, pageSize);
         var result = await search.HandleAsync(query, ct);
         return Ok(result);
     }

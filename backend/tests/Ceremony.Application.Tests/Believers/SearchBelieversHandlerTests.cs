@@ -35,7 +35,7 @@ public sealed class SearchBelieversHandlerTests
     public async Task OneCriterion_calls_repo_with_trimmed_value()
     {
         _repo.Setup(r => r.SearchAsync(It.IsAny<BelieverSearchQuery>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync([]);
+            .ReturnsAsync(new BelieverPage([], 0));
 
         await CreateSut().HandleAsync(new BelieverSearchQuery(Name: "  John  "));
 
@@ -49,7 +49,7 @@ public sealed class SearchBelieversHandlerTests
     {
         // 電話寫入端一律 ToNarrow，條件若留全形永遠撈不到（2026-08-06 使用者指定「電話一律半形」）
         _repo.Setup(r => r.SearchAsync(It.IsAny<BelieverSearchQuery>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync([]);
+            .ReturnsAsync(new BelieverPage([], 0));
 
         await CreateSut().HandleAsync(new BelieverSearchQuery(Phone: " ０９１２－３４５ "));
 
@@ -63,7 +63,7 @@ public sealed class SearchBelieversHandlerTests
     {
         // 只有電話轉半形；姓名/堂號的全形字是資料本身
         _repo.Setup(r => r.SearchAsync(It.IsAny<BelieverSearchQuery>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync([]);
+            .ReturnsAsync(new BelieverPage([], 0));
 
         await CreateSut().HandleAsync(new BelieverSearchQuery(Name: "Ａ陳"));
 
@@ -77,7 +77,7 @@ public sealed class SearchBelieversHandlerTests
     {
         // 新增報名的信眾搜尋只給單一關鍵字（對齊舊 NewSignupForm txtQ），不應被「請輸入搜尋條件」擋下
         _repo.Setup(r => r.SearchAsync(It.IsAny<BelieverSearchQuery>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync([]);
+            .ReturnsAsync(new BelieverPage([], 0));
 
         await CreateSut().HandleAsync(new BelieverSearchQuery(SearchKey: "  陳  "));
 
@@ -98,7 +98,7 @@ public sealed class SearchBelieversHandlerTests
     public async Task NoResults_returns_empty_response_with_total_0()
     {
         _repo.Setup(r => r.SearchAsync(It.IsAny<BelieverSearchQuery>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync([]);
+            .ReturnsAsync(new BelieverPage([], 0));
 
         var result = await CreateSut().HandleAsync(new BelieverSearchQuery(Name: "ghost"));
 
@@ -116,7 +116,7 @@ public sealed class SearchBelieversHandlerTests
             [null, null, null, null, null, null]);
 
         _repo.Setup(r => r.SearchAsync(It.IsAny<BelieverSearchQuery>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync([item]);
+            .ReturnsAsync(new BelieverPage([item], 1));
 
         var result = await CreateSut().HandleAsync(new BelieverSearchQuery(Name: "Alice"));
 

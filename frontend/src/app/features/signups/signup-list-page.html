@@ -130,9 +130,24 @@
   <section class="results-card">
     <div class="results-header">
       <span>結果 {{ total() }} 筆</span>
+      @if (hasMore()) {
+        <span class="loaded-summary">已載入 {{ results().length }} 筆（往下捲繼續載入）</span>
+      }
       <button type="button" class="btn btn-sm" (click)="resetColumnWidths()" title="重設欄寬">重設欄寬</button>
       @if (anySelected()) {
-        <span class="selection-summary">已選 {{ selectedCount() }} 筆</span>
+        @if (selectAllMatching()) {
+          <span class="selection-summary">已選符合條件的全部 {{ total() }} 筆</span>
+          <button type="button" class="btn btn-sm" (click)="selectLoadedOnly()">
+            只選已載入的 {{ results().length }} 筆
+          </button>
+        } @else {
+          <span class="selection-summary">已選 {{ selectedCount() }} 筆</span>
+          @if (allSelected() && total() > results().length) {
+            <button type="button" class="btn btn-sm" (click)="selectAllMatchingRows()">
+              選取符合條件的全部 {{ total() }} 筆
+            </button>
+          }
+        }
         <button type="button" class="btn btn-sm" (click)="clearSelection()">取消選取</button>
         <button
           type="button"
@@ -252,6 +267,9 @@
           </div>
         }
         </div>
+        @if (loadingMore()) {
+          <div class="load-more-hint">載入中…</div>
+        }
       </div>
     }
   </section>

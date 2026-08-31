@@ -22,6 +22,8 @@ export class BelieverApi {
     if (query.livingName) params = params.set('livingName', query.livingName);
     if (query.deadName) params = params.set('deadName', query.deadName);
     if (query.searchKey) params = params.set('searchKey', query.searchKey);
+    if (query.page != null) params = params.set('page', query.page);
+    if (query.pageSize != null) params = params.set('pageSize', query.pageSize);
     return firstValueFrom(this.http.get<BelieverListResponse>(this.base, { params }));
   }
 

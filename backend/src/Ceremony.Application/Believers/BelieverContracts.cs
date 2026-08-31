@@ -13,7 +13,18 @@ public sealed record BelieverSearchQuery(
     string? HallName = null,
     string? LivingName = null,
     string? DeadName = null,
-    string? SearchKey = null);
+    string? SearchKey = null,
+    // 2026-08-31：分頁（捲到底續載）。置於尾端且帶預設值，既有建構點免改。
+    // clamp 規則與 signups 共用 SignupQueryNormalizer 的常數，見 SearchBelieversHandler。
+    int Page = 1,
+    int PageSize = BelieverPaging.DefaultPageSize);
+
+/// <summary>信眾搜尋的分頁常數。刻意與 signups 同值，兩頁的續載節奏一致。</summary>
+public static class BelieverPaging
+{
+    public const int DefaultPageSize = 200;
+    public const int MaxPageSize = 500;
+}
 
 /// <summary>
 /// 信眾列表 read-model。對應舊 BelieverViewModel (BelieverForm.cs:368-396)。
@@ -38,7 +49,19 @@ public sealed record BelieverListItem(
     string?[] LivingNames,
     string?[] DeadNames);
 
-public sealed record BelieverListResponse(IReadOnlyList<BelieverListItem> Items, int Total);
+/// <summary>信眾搜尋的一批結果。</summary>
+/// <remarks>
+/// <paramref name="Total"/> **僅在 Page == 1 為真總數；Page &gt; 1 為 null（未計算）**——
+/// 與 <c>SignupListResponse</c> 同語意，理由見該處。
+/// </remarks>
+public sealed record BelieverListResponse(
+    IReadOnlyList<BelieverListItem> Items,
+    int? Total,
+    int Page = 1,
+    int PageSize = BelieverPaging.DefaultPageSize);
+
+/// <summary>信眾搜尋的一批結果（repository 層）。</summary>
+public sealed record BelieverPage(IReadOnlyList<BelieverListItem> Items, int? Total);
 
 /// <summary>
 /// 新增 / 更新請求。POST 與 PUT 共用結構。

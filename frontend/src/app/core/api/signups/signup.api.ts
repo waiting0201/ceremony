@@ -31,6 +31,9 @@ export class SignupApi {
     if (query.scopePhone) params = params.set('scopePhone', 'true');
     if (query.scopeRemark) params = params.set('scopeRemark', 'true');
     if (query.isFixedNumber) params = params.set('isFixedNumber', 'true');
+    if (query.page != null) params = params.set('page', query.page);
+    if (query.pageSize != null) params = params.set('pageSize', query.pageSize);
+    if (query.sortDesc) params = params.set('sortDesc', 'true');
     return firstValueFrom(this.http.get<SignupListResponse>(this.base, { params }));
   }
 

@@ -8,6 +8,7 @@ import { resolveItems, type ContextMenuItem } from '../../shared/context-menu/co
 import { ApiError } from '../../core/http/api-error';
 import { SignupApi } from '../../core/api/signups/signup.api';
 import { ConfirmDialogService } from '../../shared/confirm-dialog/confirm-dialog.service';
+import { PrintService } from '../../core/print/print.service';
 import { SignupListPage } from './signup-list-page';
 
 /**
@@ -582,5 +583,302 @@ describe('SignupListPage（成功訊息不能被自己的重查蓋掉）', () =>
 
     expect(remove).toHaveBeenCalledWith('d1');
     expect(p.successMessage()).toBe('已刪除 1 筆報名資料');
+  });
+});
+
+/**
+ * 捲到底自動續載（2026-08-31）：後端搜尋改成分頁之後，前端要把批次**累積**起來，
+ * 讓使用者體感仍是「一次看得到全部」（舊 WinForms 無分頁，現場長年習慣如此）。
+ *
+ * 這一組鎖住三件最容易壞的事：累積而非取代、重複觸發只發一次、以及**去重**
+ * ——另一台筆電同時新增報名會讓 OFFSET 位移、同一 id 出現在兩批，
+ * 而 `*cdkVirtualFor` 的 trackBy 遇到重複 key 會丟例外把整個列表炸掉。
+ */
+describe('SignupListPage（捲到底自動續載）', () => {
+  type Probe = {
+    results: WritableSignal<SignupListItem[]>;
+    total: () => number;
+    hasMore: () => boolean;
+    loadingMore: () => boolean;
+    search(): Promise<void>;
+    loadMore(): Promise<void>;
+    onViewportScroll(): void;
+    vp?: unknown;
+    headerInner?: unknown;
+  };
+
+  const probe = (f: ComponentFixture<SignupListPage>): Probe =>
+    f.componentInstance as unknown as Probe;
+
+  const row = (id: string): SignupListItem => ({
+    id, year: 113, ceremonyCategoryId: 'c1', ceremonyTitle: null, signupType: 1,
+    numberTitle: null, number: null, fee: null, employee: null, employeeType: 1,
+    believerId: `b-${id}`, name: id, hallName: null, phone: null, isFixedNumber: false,
+    livingNames: [], deadNames: [],
+    mailCity: null, mailZone: null, mailZipcode: null, mailAddress: null,
+    textCity: null, textZone: null, textZipcode: null, textAddress: null,
+    prepayYear: null, prepayCeremonyCategoryId: null, prepayCeremonyTitle: null,
+    remark: null, adminName: null, createDate: null,
+  });
+
+  /** 第一批：滿一頁（PAGE_SIZE=200）才會有 hasMore。 */
+  const fullPage = (prefix: string) =>
+    Array.from({ length: 200 }, (_, i) => row(`${prefix}${i}`));
+
+  let p: Probe;
+  let search: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    search = vi.fn();
+    TestBed.configureTestingModule({
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter([]),
+        { provide: SignupApi, useValue: { search } },
+      ],
+    });
+    p = probe(TestBed.createComponent(SignupListPage));
+  });
+
+  it('第一批帶 page=1 與 pageSize，total 取後端的真總數', async () => {
+    search.mockResolvedValue({ items: fullPage('a'), total: 5000, page: 1, pageSize: 200 });
+
+    await p.search();
+
+    expect(search).toHaveBeenCalledTimes(1);
+    expect(search.mock.calls[0][0]).toMatchObject({ page: 1, pageSize: 200 });
+    expect(p.results().length).toBe(200);
+    expect(p.total()).toBe(5000);
+    expect(p.hasMore()).toBe(true);
+  });
+
+  it('第一批就拿完 → hasMore 為 false，捲到底也不再發請求', async () => {
+    search.mockResolvedValue({ items: [row('a0')], total: 1, page: 1, pageSize: 200 });
+
+    await p.search();
+    expect(p.hasMore()).toBe(false);
+
+    await p.loadMore();
+    expect(search).toHaveBeenCalledTimes(1);
+  });
+
+  it('續載把下一批累積進 results（不是取代），並帶遞增的 page', async () => {
+    search.mockResolvedValueOnce({ items: fullPage('a'), total: 5000, page: 1, pageSize: 200 });
+    await p.search();
+
+    search.mockResolvedValueOnce({ items: fullPage('b'), total: null, page: 2, pageSize: 200 });
+    await p.loadMore();
+
+    expect(search.mock.calls[1][0]).toMatchObject({ page: 2, pageSize: 200 });
+    expect(p.results().length).toBe(400);
+    expect(p.results()[0].id).toBe('a0');
+    expect(p.results()[200].id).toBe('b0');
+    expect(p.total()).toBe(5000); // 第二批的 total 為 null，不得蓋掉畫面上的筆數
+  });
+
+  it('回傳含已載入的 id → 去重（重複 key 會讓 cdkVirtualFor 丟例外）', async () => {
+    search.mockResolvedValueOnce({ items: fullPage('a'), total: 5000, page: 1, pageSize: 200 });
+    await p.search();
+
+    // 模擬別人同時新增報名造成 OFFSET 位移：這一批的第一列與上一批最後一列重複
+    const shifted = [row('a199'), ...fullPage('b').slice(0, 199)];
+    search.mockResolvedValueOnce({ items: shifted, total: null, page: 2, pageSize: 200 });
+    await p.loadMore();
+
+    const ids = p.results().map((r) => r.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(p.results().length).toBe(399);
+  });
+
+  it('續載進行中重複觸發只發一次請求', async () => {
+    search.mockResolvedValueOnce({ items: fullPage('a'), total: 5000, page: 1, pageSize: 200 });
+    await p.search();
+
+    let release!: () => void;
+    search.mockReturnValueOnce(
+      new Promise((resolve) => {
+        release = () => resolve({ items: fullPage('b'), total: null, page: 2, pageSize: 200 });
+      }),
+    );
+
+    const first = p.loadMore();
+    void p.loadMore();
+    void p.loadMore();
+    expect(search).toHaveBeenCalledTimes(2); // 第一批 + 這一次續載
+
+    release();
+    await first;
+    expect(p.results().length).toBe(400);
+  });
+
+  it('新搜尋從第一批重來，並覆蓋掉舊結果', async () => {
+    search.mockResolvedValueOnce({ items: fullPage('a'), total: 5000, page: 1, pageSize: 200 });
+    await p.search();
+    search.mockResolvedValueOnce({ items: fullPage('b'), total: null, page: 2, pageSize: 200 });
+    await p.loadMore();
+    expect(p.results().length).toBe(400);
+
+    search.mockResolvedValueOnce({ items: [row('c0')], total: 1, page: 1, pageSize: 200 });
+    await p.search();
+
+    expect(search.mock.calls[2][0]).toMatchObject({ page: 1 });
+    expect(p.results()).toHaveLength(1);
+    expect(p.results()[0].id).toBe('c0');
+    expect(p.hasMore()).toBe(false);
+  });
+
+  it('新搜尋期間回來的舊續載回應被丟棄（不會把上一次的結果混進來）', async () => {
+    search.mockResolvedValueOnce({ items: fullPage('a'), total: 5000, page: 1, pageSize: 200 });
+    await p.search();
+
+    let releaseStale!: () => void;
+    search.mockReturnValueOnce(
+      new Promise((resolve) => {
+        releaseStale = () => resolve({ items: fullPage('b'), total: null, page: 2, pageSize: 200 });
+      }),
+    );
+    const stale = p.loadMore();
+
+    search.mockResolvedValueOnce({ items: [row('c0')], total: 1, page: 1, pageSize: 200 });
+    await p.search();
+
+    releaseStale();
+    await stale;
+
+    expect(p.results()).toHaveLength(1);
+    expect(p.results()[0].id).toBe('c0');
+  });
+});
+
+/**
+ * 「選取符合條件的全部 N 筆」（Gmail 式兩段動作，2026-08-31）。
+ *
+ * 表頭 checkbox 刻意只選已載入的列——續載模式下讓一個 checkbox 代表兩種範圍，
+ * 使用者按下列印才會發現筆數不對。要選全部得再按一次升級按鈕，
+ * 那之後列印改送搜尋條件由後端重查（前端手上湊不出完整 id，且 id 陣列有 SQL 2100 參數上限）。
+ */
+describe('SignupListPage（全選符合條件的全部）', () => {
+  type MenuCtx = { selectedRows: SignupListItem[]; triggerRow: SignupListItem };
+  type Probe = {
+    results: WritableSignal<SignupListItem[]>;
+    total: WritableSignal<number>;
+    selectedIds: () => ReadonlySet<string>;
+    selectAllMatching: () => boolean;
+    selectAllMatchingRows(): void;
+    selectLoadedOnly(): void;
+    toggleAll(): void;
+    toggleRow(item: SignupListItem, event: MouseEvent | null, index: number): void;
+    buildMenuItems(): ContextMenuItem<MenuCtx>[];
+    successMessage: () => string | null;
+  };
+
+  const probe = (f: ComponentFixture<SignupListPage>): Probe =>
+    f.componentInstance as unknown as Probe;
+
+  const row = (id: string): SignupListItem => ({
+    id, year: 113, ceremonyCategoryId: 'c1', ceremonyTitle: null, signupType: 1,
+    numberTitle: null, number: 1, fee: null, employee: null, employeeType: 1,
+    believerId: `b-${id}`, name: id, hallName: null, phone: null, isFixedNumber: false,
+    livingNames: [], deadNames: [],
+    mailCity: null, mailZone: null, mailZipcode: null, mailAddress: null,
+    textCity: null, textZone: null, textZipcode: null, textAddress: null,
+    prepayYear: null, prepayCeremonyCategoryId: null, prepayCeremonyTitle: null,
+    remark: null, adminName: null, createDate: null,
+  });
+
+  const loaded = [row('r0'), row('r1')];
+
+  let p: Probe;
+  let printBatch: ReturnType<typeof vi.fn>;
+  let ask: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    printBatch = vi.fn().mockResolvedValue(true);
+    ask = vi.fn().mockResolvedValue(true);
+
+    TestBed.configureTestingModule({
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter([]),
+        { provide: SignupApi, useValue: { search: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 200 }) } },
+        { provide: ConfirmDialogService, useValue: { ask } },
+        { provide: PrintService, useValue: { printBatch, printSingle: vi.fn() } },
+      ],
+    });
+    p = probe(TestBed.createComponent(SignupListPage));
+    p.results.set(loaded);
+    p.total.set(5000);
+  });
+
+  const printItem = () => p.buildMenuItems().find((i) => i.id === 'print-datacard')!;
+
+  it('表頭全選只選已載入的列，不會變成「全部符合條件」', () => {
+    p.toggleAll();
+
+    expect([...p.selectedIds()].sort()).toEqual(['r0', 'r1']);
+    expect(p.selectAllMatching()).toBe(false);
+  });
+
+  it('升級為全選後，列印送搜尋條件而非 id 陣列', async () => {
+    p.selectAllMatchingRows();
+    expect(p.selectAllMatching()).toBe(true);
+    expect([...p.selectedIds()].sort()).toEqual(['r0', 'r1']); // 已載入的列仍要打勾
+
+    const ctx: MenuCtx = { selectedRows: loaded, triggerRow: loaded[0] };
+    await (printItem().onClick(ctx) as unknown as Promise<void>);
+
+    const req = printBatch.mock.calls[0][0];
+    expect(req.searchQuery).toBeDefined();
+    expect(req.signupIds).toBeUndefined();
+    expect(p.successMessage()).toContain('5000 筆');
+  });
+
+  it('筆數超過門檻先跳確認，取消就不送印', async () => {
+    ask.mockResolvedValue(false);
+    p.selectAllMatchingRows();
+
+    const ctx: MenuCtx = { selectedRows: loaded, triggerRow: loaded[0] };
+    await (printItem().onClick(ctx) as unknown as Promise<void>);
+
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(ask.mock.calls[0][0].message).toContain('5000');
+    expect(printBatch).not.toHaveBeenCalled();
+  });
+
+  it('一般勾選（未升級）仍送 id 陣列——既有動線不變', async () => {
+    p.toggleAll();
+
+    const ctx: MenuCtx = { selectedRows: loaded, triggerRow: loaded[0] };
+    await (printItem().onClick(ctx) as unknown as Promise<void>);
+
+    const req = printBatch.mock.calls[0][0];
+    expect(req.signupIds).toEqual(['r0', 'r1']);
+    expect(req.searchQuery).toBeUndefined();
+  });
+
+  it('全選模式下「刪除資料」停用（逐筆迴圈刪上萬筆不是可行的動作）', () => {
+    p.selectAllMatchingRows();
+
+    const ctx: MenuCtx = { selectedRows: loaded, triggerRow: loaded[0] };
+    const del = resolveItems(p.buildMenuItems(), ctx).find((e) => e.item.id === 'delete')!;
+    expect(del.enabled).toBe(false);
+    expect(del.disabledReason).toBe('全選模式不支援刪除，請改用勾選');
+  });
+
+  it('動任何一列就退回一般選取模式', () => {
+    p.selectAllMatchingRows();
+    p.toggleRow(loaded[0], new MouseEvent('click'), 0);
+
+    expect(p.selectAllMatching()).toBe(false);
+  });
+
+  it('「只選已載入的」把模式切回來', () => {
+    p.selectAllMatchingRows();
+    p.selectLoadedOnly();
+
+    expect(p.selectAllMatching()).toBe(false);
+    expect([...p.selectedIds()].sort()).toEqual(['r0', 'r1']);
   });
 });

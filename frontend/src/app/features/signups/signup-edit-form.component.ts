@@ -450,7 +450,9 @@ export class SignupEditFormComponent implements OnInit {
       if (term) {
         // 舊 `if(ParamName != null && ParamName != string.Empty)`：姓名為空就完全不發搜尋
         this.believerSearchTerm.set(term);
-        const rows = await this.searchBelievers(term, signupId);
+        // 傳整列而非 id：搜尋改成分頁之後，來源那筆不一定落在回來的這一批裡，
+        // 靠 id 在結果中 find 就找不到了。反正這一列剛剛才 getById 拿到手。
+        const rows = await this.searchBelievers(term, item);
         if (token !== this.prefillToken) return;
         const source = rows?.find((r) => r.id === signupId) ?? null;
         if (source) picked = await this.applyBelieverRow(source, { markDirty: false });
@@ -656,21 +658,21 @@ export class SignupEditFormComponent implements OnInit {
    */
   private async searchBelievers(
     trimmed: string,
-    pinSignupId?: string | null,
+    pinRow?: SignupListItem | null,
   ): Promise<SignupListItem[] | null> {
     this.believerSearching.set(true);
     this.believerHasSearched.set(true);
-    return this.runBelieverSearch(trimmed, pinSignupId);
+    return this.runBelieverSearch(trimmed, pinRow);
   }
 
   /**
-   * @param pinSignupId 代入新增用：確保來源那筆報名一定在結果內（不被 200 列上限切掉）。
+   * @param pinRow 代入新增用：確保來源那筆報名一定在結果內（不被 200 列上限切掉）。
    * @returns 結果列；null＝這次查詢已過期（使用者又搜了別的）或查詢失敗。呼叫端**不要**改讀
    *          `believerSearchResults()`——stale 時那裡可能已是使用者自己搜的結果。
    */
   private async runBelieverSearch(
     trimmed: string,
-    pinSignupId?: string | null,
+    pinRow?: SignupListItem | null,
   ): Promise<SignupListItem[] | null> {
     const token = ++this.believerSearchToken;
     try {
@@ -686,22 +688,32 @@ export class SignupEditFormComponent implements OnInit {
           scopePhone: true,
           scopeLivingName: true,
           scopeDeadName: true,
+          // sortDesc 讓 DB 直接回「新的在前」的前 N 筆。原本是「後端回全部、前端 reverse 取尾端」
+          // ——數學上等價，但後端加了分頁之後那個寫法會剛好拿到**最舊**的 200 筆。
+          sortDesc: true,
+          pageSize: MAX_BELIEVER_RESULT_ROWS,
         }),
-        this.believerApi.search({ searchKey: trimmed }),
+        // 這一路取 200 筆再過濾掉「已有報名的」，最後取 50：留 4 倍餘裕。
+        // 極端情況（前 200 筆全都有報名紀錄）補列會少於 50 筆——刻意接受的近似，
+        // 正解是後端加 excludeWithSignups 條件，成本遠高於收益。
+        this.believerApi.search({ searchKey: trimmed, pageSize: 200 }),
       ]);
       if (token !== this.believerSearchToken) return null; // 舊查詢的回應，畫面已經換了輸入內容
-      // /signups 依 Year/CeremonySort/NumberTitle/Number 全部 ascending 排序；反轉近似舊系統「新的在前」。
+      // /signups 已由後端 sortDesc 回「新的在前」的前 N 筆（近似舊系統排序），這裡不再自己反轉。
       // 常駐列表只 render 前 N 列（不顯示截斷提示，2026-07-17 使用者指定拿掉）：
       // 模糊字（如單字「陳」）可命中 2 萬+ 列，全部塞進 DOM 會卡死頁面
-      const signupRows = signupResp.items.slice().reverse().slice(0, MAX_BELIEVER_RESULT_ROWS);
-      // 代入新增：來源那筆若被上限切掉就沒有列可選中/高亮，使用者也看不到自己是從哪一筆代入的。
+      const signupRows = signupResp.items.slice();
+      // 代入新增：來源那筆若不在這一批裡就沒有列可選中/高亮，使用者也看不到自己是從哪一筆代入的。
       // 破序把它提到最前（舊系統無列數上限故無此問題，屬刻意偏離的加值）。
-      if (pinSignupId && !signupRows.some((r) => r.id === pinSignupId)) {
-        const pinned = signupResp.items.find((r) => r.id === pinSignupId);
-        if (pinned) signupRows.unshift(pinned);
+      if (pinRow && !signupRows.some((r) => r.id === pinRow.id)) {
+        signupRows.unshift(pinRow);
       }
       // 未報名過的信眾接在最後（舊 BelieverView 依 Year desc 排序，Year 為 null 的本來就墊底）。
       // 另有獨立額度，不與報名列互相排擠——這批正是最需要被找到的（要幫他報名）。
+      //
+      // ⚠️ withSignup 只認得**這一批**報名列的信眾（2026-08-31 分頁後）：某信眾的報名若全部落在
+      // 前 200 筆之外，他會被誤放進「未報名過」那一段。使用者看到的仍是同一個人、資料也正確，
+      // 只是排在後段而非報名列裡。正解是後端加 excludeWithSignups，成本遠高於收益。
       const withSignup = new Set(signupResp.items.map((r) => r.believerId));
       const believerOnlyRows = believerResp.items
         .filter((b) => !withSignup.has(b.id))

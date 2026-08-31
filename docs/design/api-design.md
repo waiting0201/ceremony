@@ -11,7 +11,7 @@ related_docs:
   - frontend-design.md
   - security.md
 keywords: [api, REST, endpoint, contract, DTO, error, OpenAPI]
-last_updated: 2026-08-21 (新增 **POST /signups/{id}/move-number**「移動插入至…」：把既有一筆移到同群組內的指定編號、中間區段自動 ±1 讓位。起因是現場回報「在此前插入」不適用於移位——用插入做移位只能「先插新的再刪舊的」，中間必留一個空號。三項定案：超出群組現有 MIN..MAX **擋下不 clamp**〔照字面搬會留空號，與需求相反〕、**完全不寫 SignupLog**〔同 insert-shift 順移列的取捨，代價是歷程看不出被移過〕、**只做單筆**。新錯誤碼 `VALIDATION_NUMBER_RANGE`（走 VALIDATION_ 前綴自動對到 400，不需動 middleware）。先前 2026-08-06 (`GET /reports/tablet` 新增 **`debugGrid`** query：薦牌現場對位校正版〔同一筆真實資料 + 1cm 刻度格線，檔名帶 `-calibration`〕。**刻意不做 Development 阻擋**——與 `debugOverlay`／`tablet/sample` 兩個 dev-only 工具相反，它要在客戶的 Windows 機器與實體牌位座上量測，擋在 Development 等於不存在。起因：客訴「四位往生者壓到預印的靈位」，但依現行座標算 3+ 位矩陣下緣最遠只到 13.1946、離量測的「靈」上緣 13.462 還有 0.27cm 餘裕 → 量測基準或送印路徑有問題，需要現場刻度反推。新增 blueprint get-reports-tablet.md。先前 2026-08-02 (**移除 POST /reports/batch 與 POST /reports/batch/plan**：前者是前端早已停用的同步版、後者唯一用途是大量列印分段，而分段已隨列印通道改版整條廢止〔改為合併成一份 PDF + 原生列印對話框的「頁面範圍」續印〕；batch/jobs 成為批次列印唯一入口，/file 改以 DeleteOnClose 串流暫存檔回應。見 blueprints/print-channel-electron.md。先前 2026-07-31 (新增 POST /reports/batch/plan：只解析不渲染、回依 Number 升冪的 {id, number} 清單，供前端切段做大量列印〔單一大 PDF 會爆 PdfSharp 2GB；驗證與錯誤碼與 batch/jobs 共用 ResolveAsync 故逐字相同〕。同日先前錯誤碼表廢除 BELIEVER_MAIL_ADDRESS_REQUIRED〔地址自 2026-07-21 起非必填，2026-07-31 前端信眾表單的 required 一併移除，既有地址可整段清空〕；同日先前 GET /signups 編號由單值 number 改為 numberStart/numberEnd 區間，只給一端＝只查那一筆；POST /reports/batch(+jobs) 編號區間同步改為只需填一端；順手修正 Signups 表誤植的 /signups/search + page/pageSize/sort（實際為 GET /signups 不分頁）。先前 2026-07-31 所有回 PDF 的 endpoint 新增 X-Report-Page-Size response header（微米），供 Electron 列印通道指定 pageSize；CORS WithExposedHeaders 同步加入。先前 2026-07-28 (批次列印改 job 模型：新增 POST /reports/batch/jobs + GET 進度 + GET /file + DELETE 取消 4 支，讓 UI 顯示真實 i/N 百分比並可取消；驗證與查詢仍留在 POST 故錯誤碼/訊息不變；記錄「為何用輪詢而非 SSE」（EventSource 帶不了 Authorization，token 進 query 會被 Serilog 記錄）；新增 3 個 BATCH_JOB_* 錯誤碼；CORS 補 WithExposedHeaders 修正前端讀不到 Content-Disposition/X-Signup-Count 的既有 bug；舊 POST /reports/batch 後端保留、前端停用。先前 2026-07-27 GET /believers 加 searchKey 單一關鍵字參數（14 欄 OR，對齊舊 NewSignupForm txtQ），供新增報名信眾搜尋補「從未報名過的信眾」；順手修正 Believers 表該列寫成 /believers/search?...&page=&pageSize= 的舊路徑，實際為 GET /believers 不分頁；先前 2026-07-18 worship/worshipcard 解鎖：移除 signupType=4 限制與 422 WORSHIP_ONLY_TYPE_4，單筆/批次皆選什麼印什麼，對齊舊系統（客訴右鍵選項被鎖）；先前 2026-07-04 新增 GET /reports/worshipcard 普桌資料卡端點：全新報表、限 signupType=4、支援 dev-only debugOverlay，batch 白名單同步加入；先前：GET /reports/tablet/sample dev-only 端點；POST /reports/batch 加 signupIds[] 精準勾選列印；reports 三個 endpoint 的 dev-only debugOverlay 參數；註記既有 Reports/Print 表格與 Controller 實際落差)))))
+last_updated: 2026-08-31 (**搜尋分頁**〔`GET /signups` 與 `GET /believers` 加 `page`/`pageSize`；`total` 只在 page=1 為真總數、page>1 為 `null`；`pageSize` 預設 **200**〔續載 UX 下它決定 round trip 次數〕、max 500、超範圍 clamp 不回 400。`GET /signups` 另加 `sortDesc`＝整組反向，供代入新增的信眾搜尋取「新的在前」的前 N 筆——原本靠「後端回全部、前端 reverse 取尾端」，加了分頁會剛好拿到最舊的 N 筆。`POST /reports/batch/jobs` 加第三種選取模式 `searchQuery`：前端手上不再有完整 id 集合，改送條件由後端重查。順手修掉本檔的兩處腐化——L27 的 `?sort=` 從未實作、以及 Search 範例仍掛在不存在的 `/signups/search` 路徑上〕。先前 2026-08-21 (新增 **POST /signups/{id}/move-number**「移動插入至…」：把既有一筆移到同群組內的指定編號、中間區段自動 ±1 讓位。起因是現場回報「在此前插入」不適用於移位——用插入做移位只能「先插新的再刪舊的」，中間必留一個空號。三項定案：超出群組現有 MIN..MAX **擋下不 clamp**〔照字面搬會留空號，與需求相反〕、**完全不寫 SignupLog**〔同 insert-shift 順移列的取捨，代價是歷程看不出被移過〕、**只做單筆**。新錯誤碼 `VALIDATION_NUMBER_RANGE`（走 VALIDATION_ 前綴自動對到 400，不需動 middleware）。先前 2026-08-06 (`GET /reports/tablet` 新增 **`debugGrid`** query：薦牌現場對位校正版〔同一筆真實資料 + 1cm 刻度格線，檔名帶 `-calibration`〕。**刻意不做 Development 阻擋**——與 `debugOverlay`／`tablet/sample` 兩個 dev-only 工具相反，它要在客戶的 Windows 機器與實體牌位座上量測，擋在 Development 等於不存在。起因：客訴「四位往生者壓到預印的靈位」，但依現行座標算 3+ 位矩陣下緣最遠只到 13.1946、離量測的「靈」上緣 13.462 還有 0.27cm 餘裕 → 量測基準或送印路徑有問題，需要現場刻度反推。新增 blueprint get-reports-tablet.md。先前 2026-08-02 (**移除 POST /reports/batch 與 POST /reports/batch/plan**：前者是前端早已停用的同步版、後者唯一用途是大量列印分段，而分段已隨列印通道改版整條廢止〔改為合併成一份 PDF + 原生列印對話框的「頁面範圍」續印〕；batch/jobs 成為批次列印唯一入口，/file 改以 DeleteOnClose 串流暫存檔回應。見 blueprints/print-channel-electron.md。先前 2026-07-31 (新增 POST /reports/batch/plan：只解析不渲染、回依 Number 升冪的 {id, number} 清單，供前端切段做大量列印〔單一大 PDF 會爆 PdfSharp 2GB；驗證與錯誤碼與 batch/jobs 共用 ResolveAsync 故逐字相同〕。同日先前錯誤碼表廢除 BELIEVER_MAIL_ADDRESS_REQUIRED〔地址自 2026-07-21 起非必填，2026-07-31 前端信眾表單的 required 一併移除，既有地址可整段清空〕；同日先前 GET /signups 編號由單值 number 改為 numberStart/numberEnd 區間，只給一端＝只查那一筆；POST /reports/batch(+jobs) 編號區間同步改為只需填一端；順手修正 Signups 表誤植的 /signups/search + page/pageSize/sort（實際為 GET /signups 不分頁）。先前 2026-07-31 所有回 PDF 的 endpoint 新增 X-Report-Page-Size response header（微米），供 Electron 列印通道指定 pageSize；CORS WithExposedHeaders 同步加入。先前 2026-07-28 (批次列印改 job 模型：新增 POST /reports/batch/jobs + GET 進度 + GET /file + DELETE 取消 4 支，讓 UI 顯示真實 i/N 百分比並可取消；驗證與查詢仍留在 POST 故錯誤碼/訊息不變；記錄「為何用輪詢而非 SSE」（EventSource 帶不了 Authorization，token 進 query 會被 Serilog 記錄）；新增 3 個 BATCH_JOB_* 錯誤碼；CORS 補 WithExposedHeaders 修正前端讀不到 Content-Disposition/X-Signup-Count 的既有 bug；舊 POST /reports/batch 後端保留、前端停用。先前 2026-07-27 GET /believers 加 searchKey 單一關鍵字參數（14 欄 OR，對齊舊 NewSignupForm txtQ），供新增報名信眾搜尋補「從未報名過的信眾」；順手修正 Believers 表該列寫成 /believers/search?...&page=&pageSize= 的舊路徑，實際為 GET /believers 不分頁；先前 2026-07-18 worship/worshipcard 解鎖：移除 signupType=4 限制與 422 WORSHIP_ONLY_TYPE_4，單筆/批次皆選什麼印什麼，對齊舊系統（客訴右鍵選項被鎖）；先前 2026-07-04 新增 GET /reports/worshipcard 普桌資料卡端點：全新報表、限 signupType=4、支援 dev-only debugOverlay，batch 白名單同步加入；先前：GET /reports/tablet/sample dev-only 端點；POST /reports/batch 加 signupIds[] 精準勾選列印；reports 三個 endpoint 的 dev-only debugOverlay 參數；註記既有 Reports/Print 表格與 Controller 實際落差))))))
 ---
 
 ## 通則
@@ -24,8 +24,8 @@ last_updated: 2026-08-21 (新增 **POST /signups/{id}/move-number**「移動插�
 | 時間格式 | ISO 8601 UTC（前端轉本地） |
 | 民國年欄位 | int（不用日期型） |
 | GUID | string（標準 UUID 格式） |
-| 分頁 | `?page=1&pageSize=50`；回傳含 `total`、`page`、`pageSize`、`items` |
-| 排序 | `?sort=year:desc,number:asc` |
+| 分頁 | `?page=1&pageSize=200`（1-based；`pageSize` 預設 200、max 500，超範圍 **clamp 不回 400**）；回傳含 `total`、`page`、`pageSize`、`items`。⚠️ **`total` 只在 `page=1` 為真總數，`page>1` 一律 `null`**（續載時 total 已定住，每批重算是白花的掃描）。預設 200 而非 50：捲到底續載下 pageSize 直接決定 round trip 次數 |
+| 排序 | `?sortDesc=true`＝整組排序反向（目前只有 `GET /signups` 支援）。**通用的 `?sort=year:desc,number:asc` 尚未實作**——要白名單與 parser，等第二個排序需求出現再做 |
 | 篩選 | query string 多參數 |
 | OpenAPI | Swagger UI 暴露於 `/swagger`（dev only） |
 
@@ -124,7 +124,7 @@ HTTP status 映射：
 
 | Method | Path | 說明 |
 |---|---|---|
-| GET | `/believers?name=&phone=&hallName=&livingName=&deadName=&searchKey=` | 搜尋（至少一個非空條件，否則 400 `VALIDATION_REQUIRED`；對應舊 BelieverForm 規則）。`searchKey`（2026-07-27 加）為單一關鍵字 OR 比對姓名/電話/陽上 1-6/往生 1-6 共 14 欄，對齊舊 `NewSignupForm` txtQ，供新增報名的信眾搜尋補「從未報名過的信眾」；見 [get-believers.md](../blueprints/api-endpoints/get-believers.md) |
+| GET | `/believers?name=&phone=&hallName=&livingName=&deadName=&searchKey=` | 搜尋（至少一個非空條件，否則 400 `VALIDATION_REQUIRED`；對應舊 BelieverForm 規則）。`searchKey`（2026-07-27 加）為單一關鍵字 OR 比對姓名/電話/陽上 1-6/往生 1-6 共 14 欄，對齊舊 `NewSignupForm` txtQ，供新增報名的信眾搜尋補「從未報名過的信眾」。**分頁**（`page`／`pageSize`，2026-08-31，與 `/signups` 同一套契約）；見 [get-believers.md](../blueprints/api-endpoints/get-believers.md) |
 | GET | `/believers/{id}` | 單筆 + nav data |
 | GET | `/believers/{id}/signups?year=` | 信眾的報名紀錄（含預繳查詢用） |
 | POST | `/believers` | 新增 |
@@ -155,7 +155,7 @@ HTTP status 映射：
 
 | Method | Path | 說明 |
 |---|---|---|
-| GET | `/signups` | 主搜尋；query 對應舊 PredicateBuilder（year, isScope, ceremonyCategoryId, signupType, **numberStart, numberEnd**, isFixedNumber, searchKey, scopeName, scopeLivingName, scopeDeadName, scopePhone, scopeRemark）。編號為區間，只給一端 → 另一端補同值＝只查那一筆。不分頁。Blueprint: [get-signups.md](../blueprints/api-endpoints/get-signups.md) |
+| GET | `/signups` | 主搜尋；query 對應舊 PredicateBuilder（year, isScope, ceremonyCategoryId, signupType, **numberStart, numberEnd**, isFixedNumber, searchKey, scopeName, scopeLivingName, scopeDeadName, scopePhone, scopeRemark）。編號為區間，只給一端 → 另一端補同值＝只查那一筆。**分頁**（`page`／`pageSize`，2026-08-31）＋ `sortDesc`（整組反向，供新增/編輯的信眾搜尋取「新的在前」的前 N 筆）。Blueprint: [get-signups.md](../blueprints/api-endpoints/get-signups.md) |
 | GET | `/signups/{id}` | 單筆 + 完整 nav |
 | POST | `/signups` | 新增（atomic：含 believer create/update + signup_log） |
 | POST | `/signups/insert-shift` | 插入報名於指定編號（`customNumber`），同群組 Number ≥ 該編號的既有報名 +1 順移（單一交易 + `sp_getapplock` + `UPDLOCK/HOLDLOCK`）。刻意不做編號重複檢查。列表右鍵「在此前插入」。新版增強，legacy 無。Blueprint: [post-signups-insert-shift.md](../blueprints/api-endpoints/post-signups-insert-shift.md) |
@@ -187,7 +187,7 @@ HTTP status 映射：
 | POST | `/reports/text` | body: `{signupIds[]}` → application/pdf（含垂直地址 PNG） |
 | POST | `/reports/worship` | body: `{signupIds[]}` → application/pdf（不限 signupType，2026-07-18 解鎖） |
 | GET | `/reports/worshipcard` | `?signupId=` → application/pdf（普桌資料卡，A5 橫預印卡紙套印；不限 signupType（2026-07-18 解鎖）；支援 dev-only `?debugOverlay=true`）。2026-07-04 新增（全新報表，直接以實際 GET 簽章記載）。Blueprint: [get-reports-worshipcard.md](../blueprints/api-endpoints/get-reports-worshipcard.md) |
-| POST | `/reports/batch/jobs` | body: `{reportType, numberStart?, numberEnd?, signupIds?[], year?, yearGte?, ceremonyCategoryId?, signupType?}` → **202** `{jobId, total, fileName, reportType}`。批次列印**唯一**入口（`signupIds` 有值時精準印該幾筆，優先於 `numberStart`/`numberEnd` 編號區間；區間只給一端 → 另一端補同值＝只印那一筆；`signupIds` 空且兩端皆缺才回 400 `編號錯誤`）。驗證與 DB 查詢仍同步執行，只有 render+merge 進背景 |
+| POST | `/reports/batch/jobs` | body: `{reportType, numberStart?, numberEnd?, signupIds?[], searchQuery?, year?, yearGte?, ceremonyCategoryId?, signupType?}` → **202** `{jobId, total, fileName, reportType}`。批次列印**唯一**入口。**三種選取模式，優先序 `signupIds` > `searchQuery` > 編號區間**：`signupIds` 精準印該幾筆；`searchQuery`（2026-08-31）＝「選取符合條件的全部 N 筆」，送搜尋條件由後端重查（走無上限的 `SearchAllAsync`，輸出順序用**列表順序**而非 `ORDER BY Number`——全選可跨年份/跨法會）；區間只給一端 → 另一端補同值＝只印那一筆；三者皆缺才回 400 `編號錯誤`。驗證與 DB 查詢仍同步執行，只有 render+merge 進背景 |
 | GET | `/reports/batch/jobs/{jobId}` | → `{jobId, status, total, completed, fileName, errorCode?, message?}`，`status ∈ running/completed/failed/canceled`。前端每 250ms 輪詢 |
 | GET | `/reports/batch/jobs/{jobId}/file` | → application/pdf + `Content-Disposition` + `X-Signup-Count`。**one-shot**：取走即釋放 job。成品是伺服器上的暫存檔，以 `FileOptions.DeleteOnClose` 串流回應（送完或客戶端斷線都會刪） |
 | DELETE | `/reports/batch/jobs/{jobId}` | → 204。取消渲染，冪等（未知 id 也回 204，避開「剛好完成」競態） |
@@ -266,12 +266,12 @@ Blueprint: [post-reports-batch-jobs.md](../blueprints/api-endpoints/post-reports
 ### Search query → response
 
 ```http
-GET /signups/search?year=115&isScope=true&ceremonyId=...&signupType=-1&key=王&scopeName=true&scopeLivingName=true&page=1&pageSize=50&sort=year:desc,number:asc
+GET /signups?year=115&isScope=true&ceremonyCategoryId=...&signupType=-1&searchKey=王&scopeName=true&scopeLivingName=true&page=1&pageSize=200
 ```
 
 ```json
 {
-  "page": 1, "pageSize": 50, "total": 237,
+  "page": 1, "pageSize": 200, "total": 237,
   "items": [
     { "id": "...", "year": 115, "ceremonyTitle": "中元", "numberTitle": "No", "number": 42,
       "name": "王小明", "phone": "0912345678",
@@ -284,6 +284,15 @@ GET /signups/search?year=115&isScope=true&ceremonyId=...&signupType=-1&key=王&s
     }
   ]
 }
+```
+
+續載的第二批之後 `total` 為 `null`（未計算），前端要忽略它、不覆寫畫面上已定住的筆數：
+
+```http
+GET /signups?...&page=2&pageSize=200
+```
+```json
+{ "page": 2, "pageSize": 200, "total": null, "items": [ … ] }
 ```
 
 ## OpenAPI / Swagger

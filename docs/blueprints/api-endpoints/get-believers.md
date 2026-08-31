@@ -15,7 +15,7 @@ related_docs:
   - ../../design/database-design.md
   - ../legacy-coverage/believer-form.md
 keywords: [believers, search, query, dapper, livingname, deadname, searchKey, 未報名信眾]
-last_updated: 2026-08-06 (`phone` 查詢條件先 `ToNarrow` 轉半形再查：寫入端（BelieverWriteValidator / *SignupHandler）一律存半形，條件留全形永遠撈不到；只轉電話、其餘條件的全形字是資料本身。配合前端電話欄 `appNarrowInput`，見 business-rules-implicit §10。先前 2026-07-27 (加 searchKey 單一關鍵字參數：OR 比對 Name/Phone/陽上1-6/往生1-6 共 14 欄，對齊舊 NewSignupForm.cs:715-722 LoadBelievers 的 txtQ；供新增報名信眾搜尋補「從未報名過的信眾」——/signups 只回報名紀錄，等效舊 BelieverView 的 LEFT JOIN))
+last_updated: 2026-08-31 (**加分頁**〔`page`/`pageSize`，與 `/signups` 同一套契約；`ORDER BY b.Name` 補 `b.BelieverID` tiebreaker——`Name` 完全不唯一、同名信眾是常態，這是本專案分頁最脆弱的角落〕。順手修掉既有的文件腐化：本檔原本寫 `SELECT TOP 200`「安全上限」，但實作從來就沒有 TOP。先前 2026-08-06 (`phone` 查詢條件先 `ToNarrow` 轉半形再查：寫入端（BelieverWriteValidator / *SignupHandler）一律存半形，條件留全形永遠撈不到；只轉電話、其餘條件的全形字是資料本身。配合前端電話欄 `appNarrowInput`，見 business-rules-implicit §10。先前 2026-07-27 (加 searchKey 單一關鍵字參數：OR 比對 Name/Phone/陽上1-6/往生1-6 共 14 欄，對齊舊 NewSignupForm.cs:715-722 LoadBelievers 的 txtQ；供新增報名信眾搜尋補「從未報名過的信眾」——/signups 只回報名紀錄，等效舊 BelieverView 的 LEFT JOIN))
 ---
 
 ## 規格
@@ -130,7 +130,11 @@ last_updated: 2026-08-06 (`phone` 查詢條件先 `ToNarrow` 轉半形再查：�
 ### 預期 SQL（動態組合）
 
 ```sql
-SELECT TOP 200
+-- 只在 page = 1 附上這一段。COUNT 走不帶 join 的 FROM：WHERE 只碰 b.* 欄，
+-- 兩個 Zipcodes join 純粹是投影用的。刻意不用 COUNT(*) OVER()，理由見 get-signups.md。
+SELECT COUNT(*) FROM dbo.Believers b WHERE <同一組 WHERE>;
+
+SELECT
   b.BelieverID, b.EmployeeType, b.HallName, b.Name, b.Phone,
   b.MailZipcodeID, mz.City AS MailCity, mz.Area AS MailArea, b.MailAddress,
   b.TextZipcodeID, tz.City AS TextCity, tz.Area AS TextArea, b.TextAddress,
@@ -147,14 +151,22 @@ WHERE 1=1
   [AND (b.DeadNameOne   LIKE @DeadName   OR ... OR b.DeadNameSix   LIKE @DeadName)]
   [AND (b.Name LIKE @SearchKey OR b.Phone LIKE @SearchKey
      OR b.LivingNameOne..Six LIKE @SearchKey OR b.DeadNameOne..Six LIKE @SearchKey)]
-ORDER BY b.Name
+ORDER BY b.Name, b.BelieverID     -- BelieverID＝必要的 tiebreaker
+OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY;
 ```
 
-`TOP 200` 為安全上限（前端 mockup 預設一頁 50，未來加分頁）。
+⚠️ **`b.BelieverID` 這個 tiebreaker 是正確性的一部分**：`Name` 完全不唯一（同名信眾是常態），
+沒有全序的話 OFFSET 分頁會漏列或重複列，而且是靜默的。`signups` 那邊的排序鍵至少還有編號，
+believers 只有 `Name`——這是本專案分頁最脆弱的角落，integration test 有專門種三筆同名資料鎖住它。
+
+> 本檔 2026-08-31 前寫著 `SELECT TOP 200`、並稱它是「安全上限」——**實作從來沒有 TOP**。
+> 這次一併改正，換成真正的 OFFSET 分頁。
 
 ### Repository
 
-`IBelieverRepository.SearchAsync(BelieverSearchQuery query, CancellationToken)` → `IReadOnlyList<BelieverListItem>`
+`IBelieverRepository.SearchAsync(BelieverSearchQuery query, CancellationToken)` → `BelieverPage(Items, Total?)`
+
+`Total` 只在 `page = 1` 有值，`page > 1` 為 `null`（同 signups，理由見 [get-signups.md](get-signups.md)）。
 
 ## 驗收標準
 
@@ -166,7 +178,7 @@ ORDER BY b.Name
 - [x] 含 integration tests（401 / 400 / 200）
 - [x] SQL 參數化（無 SQL injection 風險）
 - [ ] 通過 [code-review](../../workflows/code-review.md)
-- [ ] 分頁（`?page=&pageSize=`）— 後續任務
+- [x] 分頁（`?page=&pageSize=`）✅ 2026-08-31（前端為捲到底自動續載，不做分頁列）
 
 ## 參考
 

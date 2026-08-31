@@ -11,7 +11,7 @@ related_docs:
   - security.md
   - ../blueprints/signup-management.md
 keywords: [database, db, schema, 資料庫, 索引, 法會, ceremony, signup, believer, MSSQL, EF Core, Database First]
-last_updated: 2026-08-29 (**新增〈已加的索引〉段：`IX_Signups_Year_Ceremony_Type_Number`**〔migration 0005。起因是法會期間三台筆電同時卡 8 秒的客訴——配號的 `MAX(Number) WITH (UPDLOCK,HOLDLOCK)` 在無索引下掃全表，HOLDLOCK 把掃過的列鎖到 commit ⇒ 鎖升級成表鎖 ⇒ 擋住所有查詢。舊系統不會是因為它的配號沒有這把鎖〕。同日先前 2026-07-31 (新增「Signups.HallName 的 null 與空字串不同義」與「地址三段清空＝三個欄位一起清」兩條 application-level 規則：清空堂號存空字串才不會被 SignupView 的 COALESCE 回退信眾值，文牒段留空不再抄寄件段；先前 2026-07-29 Signups 郵遞區號兩欄的真相更正：`MailZipcode`/`TextZipcode` **不是保留欄位**，而是 `SignupView.MailZipcode`/`TextZipcode` 的實際來源，寫入時必須由 FK 現查一起寫〔新增「郵遞區號兩欄必須同進同出」規則、SignupView 欄位來源標註〕；DbUp 0004 回填歷史空值。先前 2026-07-21 Signups 加三個 per-signup 覆寫欄 HallName/EmployeeType/IsFixedNumber、SignupView 改 COALESCE 回退＋新增數值 EmployeeType；`Ceremony.Migrations` DbUp 專案首次落地 0001 加欄/0002 回填/0003 改 view；先前 2026-06-29 解除 DB 凍結、導入 DbUp))
+last_updated: 2026-08-31 (〈已加的索引〉段補記：**搜尋分頁（OFFSET/FETCH）不解決 `LIKE '%key%' `的全表掃描**——它換掉的是全量排序、不是掃描；並新增一條正確性規則：**每個被分頁的查詢，`ORDER BY` 末尾都要有唯一欄位當 tiebreaker**，否則 OFFSET 會靜默漏列/重複列〔`Signups` → `SignupID`、`Believers` → `BelieverID`；後者更關鍵，排序鍵只有 `Name` 而同名信眾是常態〕。順手修掉指向 performance.md 已改名章節的失效引用文字。先前 last_updated: 2026-08-29 (**新增〈已加的索引〉段：`IX_Signups_Year_Ceremony_Type_Number`**〔migration 0005。起因是法會期間三台筆電同時卡 8 秒的客訴——配號的 `MAX(Number) WITH (UPDLOCK,HOLDLOCK)` 在無索引下掃全表，HOLDLOCK 把掃過的列鎖到 commit ⇒ 鎖升級成表鎖 ⇒ 擋住所有查詢。舊系統不會是因為它的配號沒有這把鎖〕。同日先前 2026-07-31 (新增「Signups.HallName 的 null 與空字串不同義」與「地址三段清空＝三個欄位一起清」兩條 application-level 規則：清空堂號存空字串才不會被 SignupView 的 COALESCE 回退信眾值，文牒段留空不再抄寄件段；先前 2026-07-29 Signups 郵遞區號兩欄的真相更正：`MailZipcode`/`TextZipcode` **不是保留欄位**，而是 `SignupView.MailZipcode`/`TextZipcode` 的實際來源，寫入時必須由 FK 現查一起寫〔新增「郵遞區號兩欄必須同進同出」規則、SignupView 欄位來源標註〕；DbUp 0004 回填歷史空值。先前 2026-07-21 Signups 加三個 per-signup 覆寫欄 HallName/EmployeeType/IsFixedNumber、SignupView 改 COALESCE 回退＋新增數值 EmployeeType；`Ceremony.Migrations` DbUp 專案首次落地 0001 加欄/0002 回填/0003 改 view；先前 2026-06-29 解除 DB 凍結、導入 DbUp)))
 ---
 
 ## ⚠️ 重要決策：DB schema 可變更，導入 DbUp migration（**2026-06-29 解除凍結**）
@@ -346,6 +346,14 @@ Navigation properties（EF 自動命名）：
 > 沒補上這個索引，等於把一把小鎖放大成全表鎖。見 [gotchas.md](../gotchas.md) 同名條與
 > [performance.md](performance.md)。
 
+> **2026-08-31 補記**：搜尋端已加上分頁（OFFSET/FETCH），但它**沒有**、也不可能解決
+> `LIKE '%key%'` 的全表掃描——分頁買到的是 Top-N Sort（不必把兩萬多列 × 40 欄整份排序），
+> 掃描本身還在。姓名/電話的前置萬用字元永遠用不到索引，那是獨立的一項。
+>
+> 分頁另外帶來一條**正確性**要求：每個被分頁的查詢，`ORDER BY` 末尾都要有唯一欄位（PK）當 tiebreaker，
+> 否則 OFFSET 會**靜默**漏列/重複列。已補 `Signups` → `SignupID`、`Believers` → `BelieverID`。
+> `Believers` 那邊更關鍵：它的排序鍵只有 `Name`，而同名信眾是常態。
+
 ### 其餘仍待評估
 
 舊 schema 僅 PK index。**2026-06-29 解除凍結後，可透過 DbUp migration 新增索引**。在 50k+ 報名規模下，對 `Signups` 搜尋熱點（姓名 / 日期 / 分類）加索引是**待評估**的優化選項；正式加索引前（或作為互補），應用層仍以下列手段補足（詳見 [performance.md](performance.md)）：
@@ -359,7 +367,8 @@ Navigation properties（EF 自動命名）：
 > 7. **UPDLOCK + HOLDLOCK** 解編號 race（query hint，**非 DDL**）
 > 8. **歸檔舊年資料** — 若資料量爆炸，未來業務允許時才考慮
 
-> 若未來業務同意動 DB（不在本次範圍），可加的索引清單見 [performance.md](performance.md) §「未來可能的索引（需業務同意）」
+> 若未來業務同意動 DB，可加的索引清單見 [performance.md](performance.md) §「可加的索引（走 DbUp migration，待評估）」
+> （該章節在 2026-06-29 解除凍結時已改名，本處的引用文字 2026-08-31 才跟上）
 
 ## 查詢策略（應用層）
 
@@ -402,7 +411,7 @@ Connection Timeout=30;
 |---|---|---|---|
 | 1 | `Admins.Password` 明文 | 高（密碼外洩） | 現況明文 + TLS + secret store 緩解；雜湊化可走 migration（待評估）|
 | 2 | 系統 SuperAdmin `sa@system.local`（非 DB，取代舊 weypro）| 中 | 可由 `Auth:SuperAdminEnabled` 關閉 |
-| 3 | DB 無索引（除 PK）| ~~中~~ **高（已實證：法會期間三台同時卡 8 秒）** | 2026-08-29 已加 `IX_Signups_Year_Ceremony_Type_Number`（migration 0005）；姓名/電話的 `LIKE '%key%'` 仍無索引可用 |
+| 3 | DB 無索引（除 PK）| ~~中~~ **高（已實證：法會期間三台同時卡 8 秒）** | 2026-08-29 已加 `IX_Signups_Year_Ceremony_Type_Number`（migration 0005）；姓名/電話的 `LIKE '%key%'` 仍無索引可用（2026-08-31 的搜尋分頁**不解決這一點**：它換掉的是全量排序、不是掃描） |
 | 4 | 無 `Username` unique constraint | 中（可能新增重複帳號） | 應用層 enforce |
 | 5 | 無 `(Year, CeremonyCategoryID, SignupType, Number)` unique constraint | 中（race condition 可能重複編號） | 應用層 `UPDLOCK + HOLDLOCK` 序列化處理 |
 | 6 | `Signups.AdminID` 無 FK | 低（孤兒記錄） | 應用層保證寫入時 admin 存在 |

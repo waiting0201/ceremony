@@ -35,7 +35,13 @@ export interface SignupListItem {
 
 export interface SignupListResponse {
   items: SignupListItem[];
-  total: number;
+  /**
+   * 符合條件的**真總數**，只在 `page === 1` 有值；續載的後續批次為 null（後端刻意不重算）。
+   * 所以 `page > 1` 時要忽略這個欄位，不要拿 null 蓋掉畫面上已經定住的筆數。
+   */
+  total: number | null;
+  page: number;
+  pageSize: number;
 }
 
 export interface SignupSearchQuery {
@@ -53,6 +59,12 @@ export interface SignupSearchQuery {
   scopePhone?: boolean;
   scopeRemark?: boolean;
   isFixedNumber?: boolean;
+  /** 1-based。省略＝第一批。 */
+  page?: number;
+  /** 省略＝後端預設 200；超過 500 由後端 clamp。 */
+  pageSize?: number;
+  /** 整組排序反向（Year/CeremonySort/NumberTitle/Number/SignupID 全部 DESC）＝「新的在前」。 */
+  sortDesc?: boolean;
 }
 
 export interface CreateSignupRequest {

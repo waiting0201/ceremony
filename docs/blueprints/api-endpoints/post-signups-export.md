@@ -13,7 +13,7 @@ related_docs:
   - get-signups.md
   - ../legacy-coverage/signup-form.md
 keywords: [signups, export, excel, closedxml]
-last_updated: 2026-05-27
+last_updated: 2026-08-31 (改為直接注入 `ISignupRepository` 走 `SearchAllAsync`，不再重用 `SearchSignupsHandler`——搜尋當日加上分頁，繼續共用會讓匯出被靜默截成一頁；正規化改走共用的 `SignupQueryNormalizer`。順手移除「保留 TOP 200 限制」這句文件腐化〔實作從來沒有 TOP〕。先前 2026-05-27)
 ---
 
 ## 規格
@@ -74,8 +74,12 @@ last_updated: 2026-05-27
 
 ## 業務規則
 
-- **重用 SearchSignupsHandler**：先用 search query 取 items，再 build Excel
-- **保留 TOP 200 限制**：與 `GET /signups` 一致（防止超大檔；前端可未來加分頁/全量 export）
+- **直接注入 `ISignupRepository` 走 `SearchAllAsync`（刻意無上限）**，**不重用 `SearchSignupsHandler`**（2026-08-31 改）。
+  搜尋在該日加上分頁後，繼續共用等於讓匯出被**靜默截斷成一頁**——而舊系統匯出的是整個 grid＝全部搜尋結果。
+  request body 裡的 `page`/`pageSize` 對這一支**沒有作用**（integration test 有鎖：帶 `pageSize=2` 匯出仍是全部）。
+- **正規化走共用的 `SignupQueryNormalizer`**：`signupType=-1`／`Guid.Empty`／編號 0 這些 sentinel 的清除規則
+  必須與搜尋逐字相同，否則會出現「畫面 100 筆、Excel 98 列」。
+- ~~**保留 TOP 200 限制**~~ — **從來沒有這個限制**（`SearchAsync` 也沒有 `TOP`）。這句是文件腐化，2026-08-31 移除。
 - **無 header row**（對齊舊系統 — 舊版第 0 row 就是資料；新版維持相同）
 
 ## 驗收

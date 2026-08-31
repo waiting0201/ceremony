@@ -4,7 +4,29 @@ namespace Ceremony.Application.Signups;
 
 public interface ISignupRepository
 {
-    Task<IReadOnlyList<SignupListItem>> SearchAsync(SignupSearchQuery query, CancellationToken ct = default);
+    /// <summary>
+    /// 報名搜尋，**一律分頁**（page/pageSize 取自 <paramref name="query"/>，呼叫前須先過
+    /// <see cref="SignupQueryNormalizer.Normalize"/> clamp）。
+    /// </summary>
+    /// <remarks>
+    /// 分頁參數刻意非可空：API 表面就無法表達「無上限」。要拿全部結果請用
+    /// <see cref="SearchAllAsync"/>——兩支分開命名，才不會有人把 controller 的 <c>?pageSize=</c>
+    /// 一路傳下去、在缺參數時無警訊地退化成「回全部」。
+    /// </remarks>
+    Task<SignupPage> SearchAsync(SignupSearchQuery query, CancellationToken ct = default);
+
+    /// <summary>
+    /// 報名搜尋，**刻意無上限**：回傳所有符合條件的列。
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ 只有兩個合法呼叫點：匯出 Excel（<see cref="ExportSignupsHandler"/>）與
+    /// 「依搜尋條件批次列印」（<c>BatchReportHandler</c>）。這兩條路徑**截斷就是資料錯誤**
+    /// ——使用者按下匯出/列印時，看不見的那幾筆不會有任何提示。
+    ///
+    /// 新增呼叫點前先問：這條路徑少給幾筆，使用者看得出來嗎？看不出來就不該用這支。
+    /// 排序與 <see cref="SearchAsync"/> 完全一致（含 SignupID tiebreaker），兩者共用同一組 WHERE builder。
+    /// </remarks>
+    Task<IReadOnlyList<SignupListItem>> SearchAllAsync(SignupSearchQuery query, CancellationToken ct = default);
 
     Task<SignupListItem?> GetByIdAsync(Guid id, CancellationToken ct = default);
 
@@ -93,6 +115,14 @@ public interface ISignupRepository
     /// </summary>
     Task<BelieverLatestPrepayResult?> GetLatestPrepayByBelieverAsync(Guid believerId, int yearLte, CancellationToken ct = default);
 }
+
+/// <summary>報名搜尋的一批結果（repository 層）。</summary>
+/// <param name="Total">
+/// 符合條件的真總數，**僅在 query.Page == 1 計算**；Page &gt; 1 為 null。
+/// 刻意不用 <c>COUNT(*) OVER()</c>：那個視窗分割是整個結果集，執行計畫必須先產出並緩衝所有列
+/// 才算得出計數，會直接抵銷掉 OFFSET/FETCH 買到的 Top-N Sort（見 docs/gotchas.md）。
+/// </param>
+public sealed record SignupPage(IReadOnlyList<SignupListItem> Items, int? Total);
 
 /// <summary>批次列印查詢條件。對齊舊 nudStart / nudEnd / txtSearchYear / cbIsScope / dlSearchCeremony / dlSearchSignupType。</summary>
 public sealed record SignupRangeQuery(

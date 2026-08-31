@@ -201,6 +201,42 @@ public sealed class ReportsEndpointsTests(CeremonyApiFactory factory) : IClassFi
         bytes[0].Should().Be(0x25);  // %PDF
     }
 
+    /// <summary>
+    /// 「選取符合條件的全部 N 筆」→ 送搜尋條件而非 id 陣列，且**不被分頁截斷**。
+    /// </summary>
+    /// <remarks>
+    /// 2026-08-31 報名搜尋改為分頁續載後，前端手上不再有完整的 id 集合。這條路徑走
+    /// <c>SearchAllAsync</c>（無上限）——若哪天被接回分頁版，使用者會少印而且看不出來，
+    /// 所以這裡直接拿 job 的 total 跟搜尋回報的 total 對打。
+    /// </remarks>
+    [Fact]
+    public async Task POST_batch_job_by_search_query_covers_every_matching_signup()
+    {
+        var client = await AuthedAsync();
+
+        // 挑一組筆數大於單批 pageSize 的條件，才驗得到「沒有被截成一頁」
+        const int pageSize = 2;
+        var searchResp = await client.GetAsync($"/api/v1/signups?year=115&signupType=1&page=1&pageSize={pageSize}");
+        var search = (await searchResp.Content.ReadFromJsonAsync<SignupListResponse>())!;
+        search.Items.Should().HaveCount(pageSize);
+        search.Total.Should().BeGreaterThan(pageSize, because: "要驗截斷就得有超過一頁的資料");
+
+        var createResp = await client.PostAsJsonAsync("/api/v1/reports/batch/jobs",
+            new BatchReportRequest("datacard",
+                SearchQuery: new SignupSearchQuery(Year: 115, SignupType: 1, PageSize: pageSize)));
+
+        createResp.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        var created = (await createResp.Content.ReadFromJsonAsync<BatchPrintJobCreated>())!;
+
+        created.Total.Should().Be(search.Total,
+            because: "依條件列印要涵蓋全部符合的報名，PageSize 不該影響它");
+        created.FileName.Should().Be($"batch-datacard-search-{search.Total}.pdf");
+
+        // 建完 job 就取消：本測試要驗的是「選取範圍」，不是渲染吞吐量（整年份會跑掉輪詢時限）
+        (await client.DeleteAsync($"/api/v1/reports/batch/jobs/{created.JobId}"))
+            .StatusCode.Should().Be(HttpStatusCode.NoContent);
+    }
+
     [Fact]
     public async Task POST_batch_job_no_signups_returns_404_before_job_is_created()
     {

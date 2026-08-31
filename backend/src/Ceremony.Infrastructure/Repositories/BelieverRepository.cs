@@ -14,21 +14,31 @@ namespace Ceremony.Infrastructure.Repositories;
 /// </remarks>
 public sealed class BelieverRepository(IDbConnectionFactory factory) : IBelieverRepository
 {
-    public async Task<IReadOnlyList<BelieverListItem>> SearchAsync(BelieverSearchQuery query, CancellationToken ct = default)
-    {
-        var sql = new StringBuilder("""
-            SELECT
-              b.BelieverID, b.EmployeeType, b.HallName, b.Name, b.Phone, b.IsFixedNumber,
-              b.MailZipcodeID, mz.City AS MailCity, mz.Area AS MailArea, b.MailAddress,
-              b.TextZipcodeID, tz.City AS TextCity, tz.Area AS TextArea, b.TextAddress,
-              b.LivingNameOne, b.LivingNameTwo, b.LivingNameThree, b.LivingNameFour, b.LivingNameFive, b.LivingNameSix,
-              b.DeadNameOne,   b.DeadNameTwo,   b.DeadNameThree,   b.DeadNameFour,   b.DeadNameFive,   b.DeadNameSix
-            FROM dbo.Believers b
-            LEFT JOIN dbo.Zipcodes mz ON mz.ZipcodeID = b.MailZipcodeID
-            LEFT JOIN dbo.Zipcodes tz ON tz.ZipcodeID = b.TextZipcodeID
-            WHERE 1=1
-            """);
+    private const string SelectColumns = """
+        SELECT
+          b.BelieverID, b.EmployeeType, b.HallName, b.Name, b.Phone, b.IsFixedNumber,
+          b.MailZipcodeID, mz.City AS MailCity, mz.Area AS MailArea, b.MailAddress,
+          b.TextZipcodeID, tz.City AS TextCity, tz.Area AS TextArea, b.TextAddress,
+          b.LivingNameOne, b.LivingNameTwo, b.LivingNameThree, b.LivingNameFour, b.LivingNameFive, b.LivingNameSix,
+          b.DeadNameOne,   b.DeadNameTwo,   b.DeadNameThree,   b.DeadNameFour,   b.DeadNameFive,   b.DeadNameSix
+        FROM dbo.Believers b
+        LEFT JOIN dbo.Zipcodes mz ON mz.ZipcodeID = b.MailZipcodeID
+        LEFT JOIN dbo.Zipcodes tz ON tz.ZipcodeID = b.TextZipcodeID
+        """;
 
+    private const string FromClause = """
+        FROM dbo.Believers b
+        """;
+
+    /// <summary>
+    /// **`b.BelieverID` 是必要的 tiebreaker**：`Name` 完全不唯一（同名信眾是常態），
+    /// 沒有全序的話 OFFSET 分頁會漏列/重複列。
+    /// </summary>
+    private const string OrderBy = " ORDER BY b.Name, b.BelieverID";
+
+    private static (string Where, DynamicParameters Parameters) BuildSearchWhere(BelieverSearchQuery query)
+    {
+        var sql = new StringBuilder(" WHERE 1=1");
         var p = new DynamicParameters();
 
         if (!string.IsNullOrEmpty(query.Name))
@@ -71,10 +81,33 @@ public sealed class BelieverRepository(IDbConnectionFactory factory) : IBeliever
             p.Add("@SearchKey", Like(query.SearchKey));
         }
 
-        sql.AppendLine(" ORDER BY b.Name");
+        return (sql.ToString(), p);
+    }
+
+    public async Task<BelieverPage> SearchAsync(BelieverSearchQuery query, CancellationToken ct = default)
+    {
+        var (where, p) = BuildSearchWhere(query);
+        var withCount = query.Page <= 1;
+
+        p.Add("@Offset", (query.Page - 1) * query.PageSize);
+        p.Add("@PageSize", query.PageSize);
+
+        // COUNT 走 FromClause（不含兩個 Zipcodes join）：WHERE 只碰 b.* 欄，join 純粹是投影用的。
+        // 同 signups：只在第一批算，且刻意不用 COUNT(*) OVER()（會抵銷 Top-N Sort）。
+        var sql = new StringBuilder();
+        if (withCount)
+            sql.AppendLine($"SELECT COUNT(*) {FromClause}{where};");
+        sql.AppendLine(SelectColumns);
+        sql.AppendLine(where);
+        sql.AppendLine(OrderBy);
+        sql.AppendLine(" OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY;");
 
         await using var conn = await factory.CreateOpenAsync(ct);
-        var rows = await conn.QueryAsync(new CommandDefinition(sql.ToString(), p, cancellationToken: ct));
+        await using var grid = await conn.QueryMultipleAsync(
+            new CommandDefinition(sql.ToString(), p, cancellationToken: ct));
+
+        var total = withCount ? await grid.ReadSingleAsync<int>() : (int?)null;
+        var rows = await grid.ReadAsync();
 
         var list = new List<BelieverListItem>();
         foreach (var r in rows)
@@ -108,7 +141,7 @@ public sealed class BelieverRepository(IDbConnectionFactory factory) : IBeliever
                     d["DeadNameFour"] as string, d["DeadNameFive"] as string, d["DeadNameSix"] as string,
                 ]));
         }
-        return list;
+        return new BelieverPage(list, total);
     }
 
     private static string Like(string value)

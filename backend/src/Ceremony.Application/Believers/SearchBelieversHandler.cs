@@ -23,7 +23,15 @@ public sealed class SearchBelieversHandler(IBelieverRepository repo)
             Trim(query.HallName),
             Trim(query.LivingName),
             Trim(query.DeadName),
-            Trim(query.SearchKey));
+            Trim(query.SearchKey),
+            // 分頁 clamp（2026-08-31）：超範圍一律夾住而非回 400——搜尋不該因分頁參數壞掉而整個失敗
+            Page: query.Page < 1 ? 1 : query.Page,
+            PageSize: query.PageSize switch
+            {
+                < 1 => BelieverPaging.DefaultPageSize,
+                > BelieverPaging.MaxPageSize => BelieverPaging.MaxPageSize,
+                _ => query.PageSize,
+            });
 
         // 至少一個非空 — 對齊 BelieverForm.cs:37（searchKey 單獨給也算數，對齊舊 LoadBelievers 的 txtQ）
         if (string.IsNullOrEmpty(normalized.Name)
@@ -36,8 +44,8 @@ public sealed class SearchBelieversHandler(IBelieverRepository repo)
             throw new DomainException("VALIDATION_REQUIRED", "請輸入搜尋條件");
         }
 
-        var items = await repo.SearchAsync(normalized, ct);
-        return new BelieverListResponse(items, items.Count);
+        var page = await repo.SearchAsync(normalized, ct);
+        return new BelieverListResponse(page.Items, page.Total, normalized.Page, normalized.PageSize);
     }
 
     private static string? Trim(string? s) =>

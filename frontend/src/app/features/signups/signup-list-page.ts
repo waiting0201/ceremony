@@ -83,6 +83,24 @@ const ROW_HEIGHT = 26;
 const LS_COL_WIDTHS = 'ceremony.signupList.colWidths';
 
 /**
+ * 一批載入的筆數（2026-08-31，搭配捲到底自動續載）。
+ *
+ * 在此之前搜尋是「一次撈回全部符合條件的列」——實測模糊字「陳」命中 21,607 列，
+ * DB 每次都做完整掃描 + 全量排序，法會期間三台同時搜尋就是三份全表掃描搶同一台 DB。
+ * 加了 `FETCH NEXT` 之後 SQL Server 可以把 Full Sort 換成只維持 N 列的 Top-N Sort，
+ * 這才是那 8 秒的主因。
+ *
+ * 200 而非後端舊文件寫的 50：續載下 pageSize 直接決定 round trip 次數，而每批都是一次重新掃描。
+ */
+const PAGE_SIZE = 200;
+
+/** 距離底部多少 px 就預先載下一批（≈10 列，避免捲到底才等）。 */
+const LOAD_MORE_THRESHOLD_PX = 260;
+
+/** 超過這個筆數的批次列印先跳確認，把筆數講出來（是確認不是阻擋）。 */
+const CONFIRM_PRINT_THRESHOLD = 500;
+
+/**
  * 「全部」模式下要被停用的搜尋條件控制項（值保留、只是不生效）。
  *
  * 2026-07-29 使用者指定：「全部」只解除**年份 / 法會 / 類型**這三個範圍限制，
@@ -180,9 +198,29 @@ export class SignupListPage implements OnInit {
     flattenCategories(this.categories()),
   );
 
+  /** **已載入**的批次（累積）。續載模式下不一定是全部符合條件的列，差額看 hasMore。 */
   protected readonly results = signal<SignupListItem[]>([]);
+  /** 符合條件的真總數（來自第一批的 COUNT）。 */
   protected readonly total = signal(0);
   protected readonly loading = signal(false);
+  /** 續載中（捲到底觸發）。同時是防重複觸發的 in-flight 旗標。 */
+  protected readonly loadingMore = signal(false);
+  /** 還有沒載入的批次。 */
+  protected readonly hasMore = signal(false);
+  /** 下一批要取的頁碼（1-based）。 */
+  private readonly nextPage = signal(1);
+  /**
+   * 每次「新搜尋」遞增，續載回應回來時比對；不相符就整批丟棄。
+   * 沿用 signup-edit-form 的 believerSearchToken 模式。
+   */
+  private searchToken = 0;
+  /**
+   * 「選取符合條件的全部 N 筆」模式（Gmail 式）。
+   *
+   * 表頭 checkbox 刻意**不**悄悄變成「全部 21,607 筆」——那會讓使用者以為自己只選了看得到的那些。
+   * 開啟後列印改送搜尋條件由後端重查（見 printSelected），刪除則被停用（見 buildMenuItems）。
+   */
+  protected readonly selectAllMatching = signal(false);
   protected readonly errorMessage = signal<string | null>(null);
   protected readonly successMessage = signal<string | null>(null);
   protected readonly exporting = signal(false);
@@ -361,6 +399,8 @@ export class SignupListPage implements OnInit {
 
     this.results.set(this.state.results().slice());
     this.total.set(this.state.total());
+    this.nextPage.set(this.state.nextPage());
+    this.hasMore.set(this.state.hasMore());
     this.hasSearched.set(this.state.hasSearched());
     this.selectedIds.set(new Set(this.state.selectedIds()));
   }
@@ -370,6 +410,10 @@ export class SignupListPage implements OnInit {
     this.state.searchedBeforeAll.set(this.searchedBeforeAll);
     this.state.results.set(this.results());
     this.state.total.set(this.total());
+    // 已載入的批次與「還有沒有下一批」一起存：從 edit / logs 頁回來時不只看得到原本捲到的位置，
+    // 還能繼續往下載，不會被迫從第一批重來
+    this.state.nextPage.set(this.nextPage());
+    this.state.hasMore.set(this.hasMore());
     this.state.hasSearched.set(this.hasSearched());
     this.state.selectedIds.set(this.selectedIds());
   }
@@ -451,6 +495,11 @@ export class SignupListPage implements OnInit {
     // 同步自繪垂直捲軸 thumb 位置
     this.scrollTop.set(el.scrollTop);
     this.viewportH.set(el.clientHeight);
+
+    // 續載偵測掛在既有的 scroll handler 上，不另外加 listener——否則會與自繪捲軸的量測搶事件
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < LOAD_MORE_THRESHOLD_PX) {
+      void this.loadMore();
+    }
   }
 
   /** 編號欄 ▲▼：對目標 control 做 ±1（下限 1），對齊舊系統 NumericUpDown。 */
@@ -601,18 +650,68 @@ export class SignupListPage implements OnInit {
     this.errorMessage.set(null);
     this.successMessage.set(null);
     this.hasSearched.set(true);
+    const token = ++this.searchToken; // 讓還在飛的續載回應失效
     try {
-      const resp = await this.api.search(this.buildQuery());
+      const resp = await this.api.search({ ...this.buildQuery(), page: 1, pageSize: PAGE_SIZE });
+      if (token !== this.searchToken) return;
+      const total = resp.total ?? resp.items.length;
       this.results.set(resp.items);
-      this.total.set(resp.total);
-      this.autoFitColumns(resp.items);
+      this.total.set(total);
+      this.nextPage.set(2);
+      this.hasMore.set(resp.items.length < total);
+      this.autoFitColumns(resp.items, 'fresh');
       this.selectedIds.set(new Set());
+      this.selectAllMatching.set(false);
       this.clearAnchor(); // 結果換掉了，舊 index 對不上新資料
       this.saveToState();
     } catch (err) {
       this.errorMessage.set(toMessage(err));
     } finally {
       this.loading.set(false);
+    }
+  }
+
+  /**
+   * 捲到底時接下一批（累積進 results，不取代）。
+   *
+   * 使用者體感仍是「一次看得到全部」——這是刻意保留舊 WinForms 的動線，所以不做分頁列。
+   */
+  private async loadMore(): Promise<void> {
+    // scroll 事件是同步派送的，所以同步檢查 + 同步 set 就足以擋住連發，不需要 debounce
+    if (this.loadingMore() || this.loading() || !this.hasMore()) return;
+    this.loadingMore.set(true);
+    const token = this.searchToken;
+    const page = this.nextPage();
+    try {
+      const resp = await this.api.search({ ...this.buildQuery(), page, pageSize: PAGE_SIZE });
+      if (token !== this.searchToken) return; // 這批屬於上一次搜尋，丟棄
+      // total 只有第一批有值（後端刻意不重算），這裡不能拿 null 蓋掉畫面上的筆數
+
+      // 去重不是潔癖：另一台筆電同時新增報名會讓 OFFSET 位移 ⇒ 同一 id 可能出現在兩批，
+      // 而 *cdkVirtualFor 的 trackBy 回傳 item.id，遇到重複 key 會丟例外把整個列表炸掉。
+      const known = new Set(this.results().map((r) => r.id));
+      const fresh = resp.items.filter((r) => !known.has(r.id));
+
+      if (fresh.length > 0) {
+        this.results.update((prev) => [...prev, ...fresh]);
+        // 全選模式下新到的列也要一起選起來，否則畫面上會出現「沒打勾但其實會被印」的列
+        if (this.selectAllMatching()) {
+          this.selectedIds.update((ids) => new Set([...ids, ...fresh.map((r) => r.id)]));
+        }
+        this.autoFitColumns(fresh, 'append');
+      }
+
+      this.nextPage.set(page + 1);
+      // 用「這一批有沒有滿」判斷，而不是 results.length < total：
+      // total 是搜尋當下的快照，別人同時新增/刪除會讓它跟實際走到的頁數對不起來
+      this.hasMore.set(resp.items.length >= PAGE_SIZE);
+      this.saveToState();
+    } catch (err) {
+      // 續載失敗不清空已載入的內容，也不擋住之後再試
+      this.errorMessage.set(toMessage(err));
+      this.hasMore.set(false);
+    } finally {
+      this.loadingMore.set(false);
     }
   }
 
@@ -698,8 +797,13 @@ export class SignupListPage implements OnInit {
    *
    * 量測用 canvas measureText，字型從表頭元素取（資料列同字級、字重較細故覆寫為 400）；
    * 表格在 loading 期間不在 DOM 上，故排到下一次 render 之後才量。
+   *
+   * 兩種模式（2026-08-31 續載後）：
+   * - `fresh`（新搜尋）＝照舊全量重算，**可以變窄**（維持「每次搜尋自動調整編號欄寬」）。
+   * - `append`（續載）＝只量這一批新增的列，且與現值取 max，**只變寬不變窄**。
+   *   兩個理由：捲動途中欄位在游標底下縮窄是最差的體感；每批都重量整份累積結果是 O(n²)。
    */
-  private autoFitColumns(items: SignupListItem[]): void {
+  private autoFitColumns(items: SignupListItem[], mode: 'fresh' | 'append' = 'fresh'): void {
     afterNextRender(
       () => {
         const header = this.headerInner?.nativeElement;
@@ -715,7 +819,9 @@ export class SignupListPage implements OnInit {
           const col = SIGNUP_COLUMNS.find((c) => c.id === id);
           if (!col) continue;
           const width = computeAutoFitWidth(col, items, measure);
-          if (width != null) next[id] = width; // null＝量不到（無 canvas context）→ 維持原欄寬
+          if (width == null) continue; // 量不到（無 canvas context）→ 維持原欄寬
+          next[id] =
+            mode === 'append' ? Math.max(width, this.columnWidths()[id] ?? 0) : width;
         }
         if (Object.keys(next).length > 0) {
           this.columnWidths.update((w) => ({ ...w, ...next }));
@@ -735,6 +841,9 @@ export class SignupListPage implements OnInit {
    * 錨點在 shift 期間刻意不移動——移動的話第二次 shift 會從上一個終點再往外長，範圍只能變大。
    */
   protected toggleRow(item: SignupListItem, event: MouseEvent | null, index: number): void {
+    // 在「全部符合條件」模式下動任何一列 ⇒ 退回一般的 id 集合模式。
+    // 使用者對這種模式的通用預期就是如此，而且不退的話「已選全部 21,607 筆」會與畫面矛盾。
+    this.selectAllMatching.set(false);
     const items = this.results();
     if (event?.shiftKey && this.anchorIndex != null && this.anchorIndex < items.length) {
       const lo = Math.min(this.anchorIndex, index);
@@ -767,13 +876,37 @@ export class SignupListPage implements OnInit {
     if (event.shiftKey) event.preventDefault();
   }
 
+  /**
+   * 表頭 checkbox：**只選已載入的列**，不會悄悄變成「全部符合條件的 N 筆」。
+   *
+   * 要選全部得再按一次「選取符合條件的全部 N 筆」（Gmail 式的兩段動作）。刻意如此：
+   * 續載模式下 results() 只是已載入的批次，讓一個 checkbox 代表兩種完全不同的範圍，
+   * 使用者按下列印時才會發現印出來的筆數跟預期不符。
+   */
   protected toggleAll(): void {
-    const next = this.allSelected() ? new Set<string>() : new Set(this.results().map((r) => r.id));
+    const wasAll = this.allSelected();
+    this.selectAllMatching.set(false);
+    const next = wasAll ? new Set<string>() : new Set(this.results().map((r) => r.id));
     this.selectedIds.set(next);
     this.clearAnchor(); // 全選/全不選後舊錨點已無意義，下一次 shift 需重新指定起點
   }
 
+  /** 升級為「選取符合條件的全部 N 筆」：列印改由後端依搜尋條件重查。 */
+  protected selectAllMatchingRows(): void {
+    this.selectAllMatching.set(true);
+    this.selectedIds.set(new Set(this.results().map((r) => r.id)));
+    this.clearAnchor();
+  }
+
+  /** 從全選模式退回「只選已載入的那些」。 */
+  protected selectLoadedOnly(): void {
+    this.selectAllMatching.set(false);
+    this.selectedIds.set(new Set(this.results().map((r) => r.id)));
+    this.clearAnchor();
+  }
+
   protected clearSelection(): void {
+    this.selectAllMatching.set(false);
     this.selectedIds.set(new Set());
     this.clearAnchor();
   }
@@ -907,8 +1040,15 @@ export class SignupListPage implements OnInit {
         label: '刪除資料',
         icon: 'trash',
         danger: true,
-        enabledWhen: (ctx) =>
-          ctx.selectedRows.length >= 1 || { enabled: false, reason: '請先選擇報名資料' },
+        enabledWhen: (ctx) => {
+          // 全選模式下停用：actionDelete 是逐筆 await api.remove 的迴圈，對上萬筆等於
+          // 上萬次序列 HTTP、無交易、無取消，中途失敗還會留下半刪狀態。
+          // 刻意只擋新模式，既有的「勾選幾百筆再刪」不受影響。
+          if (this.selectAllMatching()) {
+            return { enabled: false, reason: '全選模式不支援刪除，請改用勾選' };
+          }
+          return ctx.selectedRows.length >= 1 || { enabled: false, reason: '請先選擇報名資料' };
+        },
         onClick: (ctx) => this.actionDelete(ctx.selectedRows),
       },
       {
@@ -1086,8 +1226,9 @@ export class SignupListPage implements OnInit {
 
   private async actionPrint(type: SingleReportType, ctx: MenuContext): Promise<void> {
     const items = ctx.selectedRows;
-    if (items.length === 0) return;
-    if (items.length === 1) {
+    if (items.length === 0 && !this.selectAllMatching()) return;
+    // 全選模式一律走批次：已載入的可能只有 1 筆，但要印的是符合條件的全部
+    if (items.length === 1 && !this.selectAllMatching()) {
       await this.printSingle(type, items[0]);
       return;
     }
@@ -1112,16 +1253,34 @@ export class SignupListPage implements OnInit {
 
   private async printSelected(type: SingleReportType, items: SignupListItem[]): Promise<void> {
     if (this.printing()) return;
+
+    // 「選取符合條件的全部 N 筆」：不送 id 陣列（可能上萬筆、且有 SQL 2100 參數上限），
+    // 改送搜尋條件由後端重查。這是搜尋改成續載之後唯一能保證「印到全部」的路徑。
+    const matchAll = this.selectAllMatching();
+    const count = matchAll ? this.total() : items.length;
+
+    if (count > CONFIRM_PRINT_THRESHOLD) {
+      // 是確認不是阻擋：把筆數講出來，讓使用者自己決定要不要印這麼多
+      const ok = await this.confirmDialog.ask({
+        title: `列印${reportTypeLabel(type)}`,
+        message: `將列印 ${count} 筆${reportTypeLabel(type)}，確定？`,
+        confirmLabel: '開始列印',
+      });
+      if (!ok) return;
+    }
+
     this.printing.set(true);
     this.errorMessage.set(null);
     try {
       // 走 job 版：渲染進度 overlay 由 BatchPrintService 負責；回 false 代表使用者取消
       const sent = await this.print.printBatch(
-        { reportType: type, signupIds: items.map((i) => i.id) },
+        matchAll
+          ? { reportType: type, searchQuery: this.buildQuery() }
+          : { reportType: type, signupIds: items.map((i) => i.id) },
         { detail: reportTypeLabel(type) },
       );
       if (!sent) return;
-      this.successMessage.set(`已開啟 ${items.length} 筆${reportTypeLabel(type)}的列印預覽`);
+      this.successMessage.set(`已開啟 ${count} 筆${reportTypeLabel(type)}的列印預覽`);
     } catch (err) {
       this.errorMessage.set(toMessage(err));
     } finally {

@@ -135,9 +135,31 @@
     flex: 0 0 auto;
 
     .selection-summary { margin-left: auto; color: var(--c-text-primary); font-weight: 600; }
+
+    /* 「已載入 N 筆」：續載模式下讓「結果 N 筆」與實際看得到的筆數之間的落差是明講的，
+       而不是讓使用者自己去猜捲軸為什麼那麼短。 */
+    .loaded-summary { color: var(--c-text-secondary); }
   }
 
   .hint { flex: 0 0 auto; }
+
+  /* 續載提示要疊在表格上，所以本頁的 vgrid-zone 需要定位脈絡（全域那份不動，信眾頁沒有這個提示） */
+  .vgrid-zone { position: relative; }
+
+  /* 續載中的提示：疊在表格底部，不佔版面高度（否則每載一批畫面都會抖一下） */
+  .load-more-hint {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 4px var(--space-md);
+    text-align: center;
+    color: var(--c-text-secondary);
+    font-size: var(--font-size-sm);
+    background: var(--c-bg-darker);
+    border-top: 1px solid var(--c-border-soft);
+    pointer-events: none;
+  }
 }
 
 /* 2026-07-17 使用者要求：list 欄位字級對齊左側欄 nav-label（--font-size-md），僅限本頁。

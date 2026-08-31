@@ -22,7 +22,7 @@ related_docs:
   - ../legacy-coverage/signup-form.md
   - ../printing-reports.md
 keywords: [批次列印, 進度, progress, overlay, 取消, cancel, job, 輪詢, polling, SSE, PDF]
-last_updated: 2026-07-31 (編號區間改為只需填一端；驗證仍共用 BatchReportHandler.ResolveAsync，錯誤碼不變)
+last_updated: 2026-08-31 (**新增第三種選取模式 `searchQuery`**〔「選取符合條件的全部 N 筆」：報名搜尋改成分頁續載後，前端手上不再有完整的 id 集合，改送搜尋條件由後端走無上限的 `SearchAllAsync` 重查。優先序 `signupIds` > `searchQuery` > 編號區間，既有兩種模式行為逐字不變〕。順手修掉 `SearchByIdsAsync` 的 SQL 2100 參數硬上限〔改 chunk(1000) 分批查〕——那是既有 bug，勾超過 2100 筆列印現在就會炸。先前 2026-07-31 (編號區間改為只需填一端；驗證仍共用 BatchReportHandler.ResolveAsync，錯誤碼不變))
 ---
 
 > **偏離命名規則的說明**：`api-endpoints/README.md` 的規則是「一個 endpoint 一份檔」，但這 4 個
@@ -74,7 +74,8 @@ overlay 不需要 indeterminate 過渡態。DB 查詢是單次 indexed query（m
   "yearGte": false,
   "ceremonyCategoryId": null,
   "signupType": 1,
-  "signupIds": null           // 勾選模式；有值時優先於編號區間
+  "signupIds": null,          // 勾選模式；有值時優先權最高
+  "searchQuery": null         // 「全部符合條件」模式（2026-08-31）；同 GET /signups 的查詢條件物件
 }
 ```
 
@@ -149,7 +150,38 @@ overlay 不需要 indeterminate 過渡態。DB 查詢是單次 indexed query（m
 1. **選取模式判斷 / 查詢 / 檔名**（舊：`SignupForm.cs:447-500`）
    - 舊行為：SignupIds（勾選）優先於編號區間；普桌不另限 SignupType，跟隨呼叫端篩選。
    - 新實作：原封不動搬到 `BatchReportHandler.ResolveAsync`，回 `BatchReportPlan`。
-   - 差異：無。這段是同步執行的，錯誤語意與時序都不變。
+   - 差異：**2026-08-31 加入第三種模式**（下方獨立一節）。既有兩種的判斷與時序不變。
+
+#### 第三種選取模式：依搜尋條件（2026-08-31）
+
+| 模式 | 條件 | Repository | 輸出順序 | 檔名 |
+|---|---|---|---|---|
+| 勾選 | `signupIds` 非空 | `SearchByIdsAsync` | `ORDER BY Number`（記憶體排序，chunk 後） | `batch-{type}-selected-{n}.pdf` |
+| **依條件** | `searchQuery` 非 null | **`SearchAllAsync`（無上限）** | **列表順序**（Year, CeremonySort, NumberTitle, Number, SignupID） | `batch-{type}-search-{n}.pdf` |
+| 編號區間 | 其他 | `SearchByNumberRangeAsync` | `ORDER BY Number` | `batch-{type}-{start}-{end}.pdf` |
+
+**存在的理由**：報名搜尋改成捲到底續載後，前端手上只有已載入的批次，湊不出完整的 id 集合。
+使用者按「選取符合條件的全部 N 筆」時送的是條件，不是 id。
+
+**⚠️ 刻意的排序差異**：新模式用列表順序而非 `ORDER BY Number`。全選可跨年份/跨法會，
+單純依 Number 會把不同法會的編號序列交錯成無意義的疊法；使用者的心智模型是
+「印我看到的那些、照我看到的順序」。
+
+**已知落差**（本次不動）：`signupIds` 模式在跨法會勾選時同樣會有編號交錯的問題，只是它從一開始就是這樣。
+
+**必須走 `SearchAllAsync`**：這條路徑被分頁截斷就是少印，而使用者看不出來。
+integration test 直接拿 job 的 `total` 跟 `GET /signups?page=1` 的 `total` 對打，鎖住這件事。
+
+**`searchQuery` 有走 `SignupQueryNormalizer.Normalize`**：否則 `signupType=-1`／`Guid.Empty` 這些
+sentinel 不會被清掉，印出來的筆數會跟畫面上的搜尋結果對不起來。
+
+#### `SearchByIdsAsync` 的 2100 參數上限（2026-08-31 順手修掉）
+
+`WHERE SignupID IN @Ids` 被 Dapper 展開成一個 id 一個參數，而 SQL Server 單一敘述的參數硬上限是 2100
+⇒ **勾超過 2100 筆列印會直接炸**。這是既有 bug，不是分頁帶來的。
+改成 `ids.Chunk(1000)` 分批查再合併，最後在記憶體依 `(Number, SignupID)` 排序（`List.Sort` 不穩定，
+故補 Id tiebreaker 讓多次列印的疊法固定）。刻意不用 TVP：那需要 `CREATE TYPE` migration，
+而本專案對 DB 變更保守（見 migration 0005 的「升版要排非法會時段」）。
 
 2. **逐筆渲染 + 合併**（舊：`SignupForm.cs:500-653` + `:1698-1722`）
    - 舊行為：`foreach` 渲染 → `CombinePDFs`。全程阻塞 UI thread，無進度、無法中止。

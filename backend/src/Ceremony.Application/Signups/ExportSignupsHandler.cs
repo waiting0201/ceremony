@@ -10,18 +10,23 @@ namespace Ceremony.Application.Signups;
 /// Blueprint: docs/blueprints/api-endpoints/post-signups-export.md
 /// Coverage:  docs/blueprints/legacy-coverage/signup-form.md (row 17)
 /// 32 個欄位順序對齊舊 line 670-700。
+///
+/// 2026-08-31：改為直接注入 <see cref="ISignupRepository"/> 走 <c>SearchAllAsync</c>，
+/// **不再共用 <see cref="SearchSignupsHandler"/>**。搜尋在該日加上分頁後，繼續共用等於讓匯出被
+/// 靜默截斷成一頁（舊系統匯出的是整個 grid＝全部搜尋結果）。正規化改走共用的
+/// <see cref="SignupQueryNormalizer"/>，確保匯出與搜尋的 sentinel 語意逐字相同。
 /// </remarks>
-public sealed class ExportSignupsHandler(SearchSignupsHandler search)
+public sealed class ExportSignupsHandler(ISignupRepository repo)
 {
     public async Task<(byte[] Bytes, string FileName)> HandleAsync(SignupSearchQuery query, CancellationToken ct = default)
     {
-        var result = await search.HandleAsync(query, ct);
+        var items = await repo.SearchAllAsync(SignupQueryNormalizer.Normalize(query), ct);
 
         using var workbook = new XLWorkbook();
         var sheet = workbook.Worksheets.Add("Search");
 
         var row = 1;  // ClosedXML 1-based；舊系統 NPOI 0-based 但無 header，新版維持「無 header row，第 1 row 就是資料」對齊舊
-        foreach (var s in result.Items)
+        foreach (var s in items)
         {
             sheet.Cell(row, 1).Value = s.Year;
             sheet.Cell(row, 2).Value = s.CeremonyTitle ?? string.Empty;

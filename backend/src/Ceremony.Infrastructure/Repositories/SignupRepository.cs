@@ -15,22 +15,46 @@ namespace Ceremony.Infrastructure.Repositories;
 /// </remarks>
 public sealed class SignupRepository(IDbConnectionFactory factory) : ISignupRepository
 {
-    public async Task<IReadOnlyList<SignupListItem>> SearchAsync(SignupSearchQuery query, CancellationToken ct = default)
-    {
-        var sql = new StringBuilder("""
-            SELECT
-              SignupID, Year, CeremonyCategoryID, CeremonyTitle, SignupType, NumberTitle, Number, Fee,
-              Employee, EmployeeType, BelieverID, Name, HallName, Phone, IsFixedNumber,
-              LivingNameOne, LivingNameTwo, LivingNameThree, LivingNameFour, LivingNameFive, LivingNameSix,
-              DeadNameOne,   DeadNameTwo,   DeadNameThree,   DeadNameFour,   DeadNameFive,   DeadNameSix,
-              MailCity, MailZone, MailZipcode, MailAddress,
-              TextCity, TextZone, TextZipcode, TextAddress,
-              PrepayYear, PrepayCeremonyCategoryID, PrepayCeremonyTitle,
-              Remark, AdminName, Createdate
-            FROM dbo.SignupView
-            WHERE 1=1
-            """);
+    /// <summary>
+    /// 搜尋用的 SELECT 投影清單（40 欄，對應 <see cref="SignupListItem"/>）。
+    /// </summary>
+    private const string SelectColumns = """
+        SELECT
+          SignupID, Year, CeremonyCategoryID, CeremonyTitle, SignupType, NumberTitle, Number, Fee,
+          Employee, EmployeeType, BelieverID, Name, HallName, Phone, IsFixedNumber,
+          LivingNameOne, LivingNameTwo, LivingNameThree, LivingNameFour, LivingNameFive, LivingNameSix,
+          DeadNameOne,   DeadNameTwo,   DeadNameThree,   DeadNameFour,   DeadNameFive,   DeadNameSix,
+          MailCity, MailZone, MailZipcode, MailAddress,
+          TextCity, TextZone, TextZipcode, TextAddress,
+          PrepayYear, PrepayCeremonyCategoryID, PrepayCeremonyTitle,
+          Remark, AdminName, Createdate
+        FROM dbo.SignupView
+        """;
 
+    /// <summary>
+    /// 搜尋排序。**`SignupID` 是必要的 tiebreaker**，不是裝飾。
+    /// </summary>
+    /// <remarks>
+    /// 前四欄（Year / CeremonySort / NumberTitle / Number）都可能重複也都可能為 NULL
+    /// ⇒ 沒有全序（total order），OFFSET 分頁就會漏列或重複列。<c>SignupID</c> 是 PK ⇒ 唯一 ⇒ 全序成立。
+    ///
+    /// <c>CeremonySort</c> 來自 view 內 join 的 <c>CeremonyCategorys.Sort</c>，刻意**不** SELECT 出來
+    /// （只是排序鍵，加進 DTO 要動四個檔案的位置式建構、換來零使用者價值）。
+    /// 日後若改 keyset pagination，那時才需要把它投影出來當游標的一部分。
+    /// </remarks>
+    private const string OrderByAsc = " ORDER BY Year, CeremonySort, NumberTitle, Number, SignupID";
+    private const string OrderByDesc = " ORDER BY Year DESC, CeremonySort DESC, NumberTitle DESC, Number DESC, SignupID DESC";
+
+    /// <summary>
+    /// 依查詢條件組出 WHERE 子句與參數。
+    /// </summary>
+    /// <remarks>
+    /// <see cref="SearchAsync"/>（分頁）與 <see cref="SearchAllAsync"/>（匯出/依條件列印，無上限）
+    /// **必須共用這一份**，否則「搜尋看到 100 筆、匯出出來 98 筆」這種 bug 會在半年後才被發現。
+    /// </remarks>
+    private static (string Where, DynamicParameters Parameters) BuildSearchWhere(SignupSearchQuery query)
+    {
+        var sql = new StringBuilder(" WHERE 1=1");
         var p = new DynamicParameters();
 
         // AND group — 對齊舊 line 815-820
@@ -87,58 +111,58 @@ public sealed class SignupRepository(IDbConnectionFactory factory) : ISignupRepo
         if (orClauses.Count > 0)
             sql.AppendLine($" AND ({string.Join(" OR ", orClauses)})");
 
-        // 對齊舊 line 837 排序：Year, CeremonySort, NumberTitle, Number
-        // SignupView 內 CeremonySort 欄位來自 join 的 CeremonyCategorys.Sort
-        sql.AppendLine(" ORDER BY Year, CeremonySort, NumberTitle, Number");
+        return (sql.ToString(), p);
+    }
+
+    public async Task<SignupPage> SearchAsync(SignupSearchQuery query, CancellationToken ct = default)
+    {
+        var (where, p) = BuildSearchWhere(query);
+        var withCount = query.Page <= 1;
+
+        p.Add("@Offset", (query.Page - 1) * query.PageSize);
+        p.Add("@PageSize", query.PageSize);
+
+        // 對齊舊 line 837 排序，末尾多一個 SignupID tiebreaker（見 OrderByAsc 註解）。
+        //
+        // total 刻意用「另一個沒有 ORDER BY 的 COUNT(*)」而不是 COUNT(*) OVER()：
+        // 後者的視窗分割是整個結果集 ⇒ 執行計畫必須先產出並緩衝全部符合條件的列才算得出計數，
+        // 等於把 OFFSET/FETCH 剛買到的 Top-N Sort 又還回去。而 COUNT(*) 不排序、不投影那 40 欄，
+        // 是這裡最便宜的一次掃描；且只在第一批跑（續載時 total 已經定住不動）。
+        var sql = new StringBuilder();
+        if (withCount)
+            sql.AppendLine($"SELECT COUNT(*) FROM dbo.SignupView{where};");
+        sql.AppendLine(SelectColumns);
+        sql.AppendLine(where);
+        sql.AppendLine(query.SortDesc ? OrderByDesc : OrderByAsc);
+        sql.AppendLine(" OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY;");
+
+        await using var conn = await factory.CreateOpenAsync(ct);
+        await using var grid = await conn.QueryMultipleAsync(
+            new CommandDefinition(sql.ToString(), p, cancellationToken: ct));
+
+        var total = withCount ? await grid.ReadSingleAsync<int>() : (int?)null;
+        var rows = await grid.ReadAsync();
+
+        var list = new List<SignupListItem>();
+        foreach (var r in rows)
+            list.Add(MapRow(r));
+        return new SignupPage(list, total);
+    }
+
+    public async Task<IReadOnlyList<SignupListItem>> SearchAllAsync(SignupSearchQuery query, CancellationToken ct = default)
+    {
+        var (where, p) = BuildSearchWhere(query);
+
+        var sql = new StringBuilder(SelectColumns);
+        sql.AppendLine(where);
+        sql.AppendLine(query.SortDesc ? OrderByDesc : OrderByAsc);
 
         await using var conn = await factory.CreateOpenAsync(ct);
         var rows = await conn.QueryAsync(new CommandDefinition(sql.ToString(), p, cancellationToken: ct));
 
         var list = new List<SignupListItem>();
         foreach (var r in rows)
-        {
-            var d = (IDictionary<string, object?>)r;
-            list.Add(new SignupListItem(
-                Id: (Guid)d["SignupID"]!,
-                Year: (int)d["Year"]!,
-                CeremonyCategoryId: (Guid)d["CeremonyCategoryID"]!,
-                CeremonyTitle: d["CeremonyTitle"] as string,
-                SignupType: (int)d["SignupType"]!,
-                NumberTitle: d["NumberTitle"] as string,
-                Number: d["Number"] as int?,
-                Fee: d["Fee"] as int?,
-                Employee: d["Employee"] as string,
-                EmployeeType: d["EmployeeType"] as int?,
-                BelieverId: d["BelieverID"] as Guid?,
-                Name: d["Name"] as string,
-                HallName: d["HallName"] as string,
-                Phone: d["Phone"] as string,
-                IsFixedNumber: d["IsFixedNumber"] is bool b && b,
-                LivingNames:
-                [
-                    d["LivingNameOne"] as string, d["LivingNameTwo"] as string, d["LivingNameThree"] as string,
-                    d["LivingNameFour"] as string, d["LivingNameFive"] as string, d["LivingNameSix"] as string,
-                ],
-                DeadNames:
-                [
-                    d["DeadNameOne"] as string, d["DeadNameTwo"] as string, d["DeadNameThree"] as string,
-                    d["DeadNameFour"] as string, d["DeadNameFive"] as string, d["DeadNameSix"] as string,
-                ],
-                MailCity: d["MailCity"] as string,
-                MailZone: d["MailZone"] as string,
-                MailZipcode: d["MailZipcode"] as string,
-                MailAddress: d["MailAddress"] as string,
-                TextCity: d["TextCity"] as string,
-                TextZone: d["TextZone"] as string,
-                TextZipcode: d["TextZipcode"] as string,
-                TextAddress: d["TextAddress"] as string,
-                PrepayYear: d["PrepayYear"] as int?,
-                PrepayCeremonyCategoryId: d["PrepayCeremonyCategoryID"] as Guid?,
-                PrepayCeremonyTitle: d["PrepayCeremonyTitle"] as string,
-                Remark: d["Remark"] as string,
-                AdminName: d["AdminName"] as string,
-                CreateDate: d["Createdate"] as DateTime?));
-        }
+            list.Add(MapRow(r));
         return list;
     }
 
@@ -671,6 +695,17 @@ public sealed class SignupRepository(IDbConnectionFactory factory) : ISignupRepo
         return list;
     }
 
+    /// <summary>
+    /// <c>WHERE SignupID IN @Ids</c> 的單批 id 數上限。
+    /// </summary>
+    /// <remarks>
+    /// Dapper 把 <c>IN @Ids</c> 展開成一個 id 一個參數，而 SQL Server 單一敘述的參數硬上限是 2100
+    /// ⇒ 勾選超過 2100 筆列印會直接炸（2026-08-31 前的既有 bug，非分頁帶來的）。分批查再合併。
+    /// 刻意不用 TVP：那需要 <c>CREATE TYPE</c> migration，而本專案對 DB 變更保守（見 migration 0005
+    /// 的「升版要排非法會時段」）；chunk 完全不動 schema。
+    /// </remarks>
+    private const int IdChunkSize = 1000;
+
     public async Task<IReadOnlyList<SignupListItem>> SearchByIdsAsync(IReadOnlyList<Guid> ids, CancellationToken ct = default)
     {
         if (ids.Count == 0) return Array.Empty<SignupListItem>();
@@ -687,14 +722,26 @@ public sealed class SignupRepository(IDbConnectionFactory factory) : ISignupRepo
               Remark, AdminName, Createdate
             FROM dbo.SignupView
             WHERE SignupID IN @Ids
-            ORDER BY Number
             """;
 
         await using var conn = await factory.CreateOpenAsync(ct);
-        var rows = await conn.QueryAsync(new CommandDefinition(sql, new { Ids = ids }, cancellationToken: ct));
+
         var list = new List<SignupListItem>();
-        foreach (var r in rows)
-            list.Add(MapRow(r));
+        foreach (var chunk in ids.Chunk(IdChunkSize))
+        {
+            var rows = await conn.QueryAsync(new CommandDefinition(sql, new { Ids = chunk }, cancellationToken: ct));
+            foreach (var r in rows)
+                list.Add(MapRow(r));
+        }
+
+        // 排序移到記憶體：分批查之後 SQL 端的 ORDER BY 只在各批內成立。
+        // 維持既有的 ORDER BY Number 語意（與範圍列印的輸出順序一致），null 編號排最前對齊 SQL Server ASC。
+        // Id tiebreaker 讓同編號（跨法會勾選時會發生）的順序在多次列印之間固定，List.Sort 本身不穩定。
+        list.Sort((a, b) =>
+        {
+            var c = Nullable.Compare(a.Number, b.Number);
+            return c != 0 ? c : a.Id.CompareTo(b.Id);
+        });
         return list;
     }
 

@@ -83,13 +83,55 @@ public sealed class SearchSignupsHandlerTests
         captured.IsScope.Should().BeTrue();
     }
 
+    [Fact]
+    public async Task PageAndPageSize_default_to_first_page()
+    {
+        var captured = await CaptureAsync(new SignupSearchQuery());
+
+        captured.Page.Should().Be(1);
+        captured.PageSize.Should().Be(SignupQueryNormalizer.DefaultPageSize);
+    }
+
+    [Fact]
+    public async Task PageBelowOne_clamped_to_one()
+    {
+        var captured = await CaptureAsync(new SignupSearchQuery(Page: 0));
+
+        captured.Page.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task PageSizeOutOfRange_clamped()
+    {
+        // 刻意 clamp 而不是回 400：搜尋不該因為分頁參數壞掉而整個失敗
+        (await CaptureAsync(new SignupSearchQuery(PageSize: 0))).PageSize
+            .Should().Be(SignupQueryNormalizer.DefaultPageSize);
+        (await CaptureAsync(new SignupSearchQuery(PageSize: -5))).PageSize
+            .Should().Be(SignupQueryNormalizer.DefaultPageSize);
+        (await CaptureAsync(new SignupSearchQuery(PageSize: 99999))).PageSize
+            .Should().Be(SignupQueryNormalizer.MaxPageSize);
+    }
+
+    [Fact]
+    public async Task Response_echoes_normalized_paging()
+    {
+        _repo.Setup(r => r.SearchAsync(It.IsAny<SignupSearchQuery>(), default))
+            .ReturnsAsync(new SignupPage([], 7));
+
+        var resp = await CreateSut().HandleAsync(new SignupSearchQuery(Page: 0, PageSize: 99999));
+
+        resp.Page.Should().Be(1);
+        resp.PageSize.Should().Be(SignupQueryNormalizer.MaxPageSize);
+        resp.Total.Should().Be(7);
+    }
+
     /// <summary>跑一次 handler，回傳實際送進 repository 的（已 normalize 的）查詢條件。</summary>
     private async Task<SignupSearchQuery> CaptureAsync(SignupSearchQuery query)
     {
         SignupSearchQuery? captured = null;
         _repo.Setup(r => r.SearchAsync(It.IsAny<SignupSearchQuery>(), default))
             .Callback<SignupSearchQuery, CancellationToken>((q, _) => captured = q)
-            .ReturnsAsync([]);
+            .ReturnsAsync(new SignupPage([], 0));
 
         await CreateSut().HandleAsync(query);
 

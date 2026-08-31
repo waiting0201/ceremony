@@ -27,6 +27,12 @@ import { BELIEVER_COLUMNS, type BelieverColumnDef } from './believer-columns';
 
 const ROW_HEIGHT = 26;
 
+/** 一批載入的筆數（2026-08-31，捲到底自動續載）。與報名維護同值，兩頁的續載節奏一致。 */
+const PAGE_SIZE = 200;
+
+/** 距離底部多少 px 就預先載下一批。 */
+const LOAD_MORE_THRESHOLD_PX = 260;
+
 @Component({
   selector: 'app-believers-page',
   imports: [
@@ -52,9 +58,17 @@ export class BelieversPage {
   @ViewChild('vp') protected vp?: CdkVirtualScrollViewport;
   @ViewChild('headerInner') protected headerInner?: ElementRef<HTMLElement>;
 
+  /** **已載入**的批次（累積）；差額看 hasMore。 */
   protected readonly results = signal<BelieverListItem[]>([]);
   protected readonly total = signal(0);
   protected readonly searching = signal(false);
+  protected readonly loadingMore = signal(false);
+  protected readonly hasMore = signal(false);
+  private readonly nextPage = signal(1);
+  /** 每次新搜尋遞增；續載回應對不上就整批丟棄。 */
+  private searchToken = 0;
+  /** 上次送出的查詢條件——續載要用同一組，不能重讀表單（使用者可能已經改過欄位）。 */
+  private lastQuery: BelieverSearchQuery | null = null;
   protected readonly hasSearched = signal(false);
   protected readonly errorMessage = signal<string | null>(null);
   protected readonly editTarget = signal<BelieverListItem | null>(null);
@@ -98,15 +112,47 @@ export class BelieversPage {
     }
     this.searching.set(true);
     this.errorMessage.set(null);
+    const token = ++this.searchToken;
+    this.lastQuery = query;
     try {
-      const resp = await this.api.search(query);
+      const resp = await this.api.search({ ...query, page: 1, pageSize: PAGE_SIZE });
+      if (token !== this.searchToken) return;
+      const total = resp.total ?? resp.items.length;
       this.results.set(resp.items);
-      this.total.set(resp.total);
+      this.total.set(total);
+      this.nextPage.set(2);
+      this.hasMore.set(resp.items.length < total);
       this.hasSearched.set(true);
     } catch (err) {
       this.errorMessage.set(toMessage(err));
     } finally {
       this.searching.set(false);
+    }
+  }
+
+  /** 捲到底時接下一批（累積進 results，不取代）。與報名維護同一套形狀，刻意保持可對照。 */
+  private async loadMore(): Promise<void> {
+    if (this.loadingMore() || this.searching() || !this.hasMore() || !this.lastQuery) return;
+    this.loadingMore.set(true);
+    const token = this.searchToken;
+    const page = this.nextPage();
+    try {
+      const resp = await this.api.search({ ...this.lastQuery, page, pageSize: PAGE_SIZE });
+      if (token !== this.searchToken) return;
+
+      // 去重：別人同時新增信眾會讓 OFFSET 位移 ⇒ 同一 id 可能出現在兩批，
+      // 而 *cdkVirtualFor 的 trackBy 遇到重複 key 會丟例外炸掉列表
+      const known = new Set(this.results().map((r) => r.id));
+      const fresh = resp.items.filter((r) => !known.has(r.id));
+      if (fresh.length > 0) this.results.update((prev) => [...prev, ...fresh]);
+
+      this.nextPage.set(page + 1);
+      this.hasMore.set(resp.items.length >= PAGE_SIZE);
+    } catch (err) {
+      this.errorMessage.set(toMessage(err));
+      this.hasMore.set(false);
+    } finally {
+      this.loadingMore.set(false);
     }
   }
 
@@ -116,6 +162,9 @@ export class BelieversPage {
     });
     this.results.set([]);
     this.total.set(0);
+    this.nextPage.set(1);
+    this.hasMore.set(false);
+    this.lastQuery = null;
     this.hasSearched.set(false);
     this.errorMessage.set(null);
   }
@@ -124,6 +173,10 @@ export class BelieversPage {
     if (!this.vp || !this.headerInner) return;
     const el = this.vp.getElementRef().nativeElement;
     this.headerInner.nativeElement.style.transform = `translateX(-${el.scrollLeft}px)`;
+
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < LOAD_MORE_THRESHOLD_PX) {
+      void this.loadMore();
+    }
   }
 
   protected trackRow = (_: number, item: BelieverListItem): string => item.id;

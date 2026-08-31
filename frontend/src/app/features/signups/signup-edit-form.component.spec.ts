@@ -652,19 +652,27 @@ describe('SignupEditFormComponent（代入新增：自動搜尋並選中來源�
     expect(probe(f).form.pristine).toBe(true);
   });
 
-  it('搜尋結果不含來源列：不高亮，改走 fallback 填欄位，列表仍可改選', async () => {
+  it('來源列不在這一批結果內：仍釘到最前並選中（分頁後這是常態）', async () => {
+    // 2026-08-31 行為變更：搜尋改成分頁續載後，來源那筆很可能不在第一批裡。
+    // 舊寫法是「在**完整**結果集裡 find 出來再 unshift」——完整結果集已不存在，
+    // 改成直接用剛剛 getById 拿到的那一列來釘。這正是 pin 存在的理由：
+    // 使用者要看得到自己是從哪一筆代入的。
     const source = signupRow('s1', 'b1', '林大德', { prepayYear: 120 });
     const f = await openFrom('s1');
 
     flushSource(source);
     await flushMicrotasks();
-    // 後端只回別筆（模擬來源列不在結果內）
+    // 後端只回別筆（模擬來源列落在第一批之外）
     flushSearch('林大德', [signupRow('s0', 'b1', '林大德')]);
     await flushMicrotasks();
+    httpMock.expectOne((r) => r.url.endsWith('/believers/b1')).flush(believerStub('b1', '林大德'));
+    await flushMicrotasks();
 
-    httpMock.expectNone((r) => r.url.endsWith('/believers/b1')); // 沒有選列 → 不查主檔
-    expect(probe(f).pickedRowId()).toBeNull();
-    expect(probe(f).believerSearchResults().length).toBe(1); // 使用者仍可自己點
+    expect(probe(f).pickedRowId()).toBe('s1');
+    // 釘的那列排在最前，後端回的那列接在後面
+    const rows = probe(f).believerSearchResults();
+    expect(rows.length).toBe(2);
+    expect(rows[0].id).toBe('s1');
     expect(val(f, 'name')).toBe('林大德');
     expect(val(f, 'prepayYear')).toBe(120);
     expect(probe(f).form.pristine).toBe(true);

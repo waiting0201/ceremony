@@ -43,6 +43,9 @@ public sealed class SignupsController(
         [FromQuery] bool scopePhone = false,
         [FromQuery] bool scopeRemark = false,
         [FromQuery] bool isFixedNumber = false,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = SignupQueryNormalizer.DefaultPageSize,
+        [FromQuery] bool sortDesc = false,
         CancellationToken ct = default)
     {
         var query = new SignupSearchQuery(
@@ -58,7 +61,10 @@ public sealed class SignupsController(
             ScopeDeadName: scopeDeadName,
             ScopePhone: scopePhone,
             ScopeRemark: scopeRemark,
-            IsFixedNumber: isFixedNumber);
+            IsFixedNumber: isFixedNumber,
+            Page: page,
+            PageSize: pageSize,
+            SortDesc: sortDesc);
         return Ok(await search.HandleAsync(query, ct));
     }
 
