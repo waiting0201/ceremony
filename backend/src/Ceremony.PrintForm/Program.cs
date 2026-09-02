@@ -15,6 +15,14 @@ using Ceremony.PrintForm;
 // 契約：
 //   apply <reportType> [--budget-ms <n>] [--blocked <hash,hash,…>]
 //   restore <kind> <fields> <width> <length> [printerName]
+//   print <pdfPath> [--owner <hwnd>] [--report <type>] [--no-form] [--job-name <s>]
+//                   [--calibration <path>] [--devmode-source printer|user|none] [--scale <mode>]
+//
+// print 的兩個選項（2026-09-02，S2/S3）：
+//   --calibration  校正檔路徑（%APPDATA%/Ceremony/print-calibration.json）。查的是使用者在對話框裡
+//                  **真正選中**的那一台，不是預設那台；讀不到一律當成沒有校正，絕不讓列印失敗
+//   --scale        預設 actual（1:1 錨定實體紙）＝做精密套印的唯一正確基準。
+//                  fit / fitphysical / stretch 只給排障，不得接上任何使用者可見的設定
 //
 // apply 的兩個選項都是 2026-08-10（決策 9d，KYOCERA PA2000 卡死客訴）加的，語意見
 // Ceremony.Domain.Reports.PrinterContactPolicy：
@@ -109,10 +117,9 @@ static JsonObject RunPrint(string[] args)
         ReportType: OptionValue(args, "--report"),
         NoForm: args.Contains("--no-form"),
         Source: ParseSource(OptionValue(args, "--devmode-source")),
-        Scale: OptionValue(args, "--scale") == "stretch"
-            ? PrintScalePolicy.ScaleMode.StretchPhysical
-            : PrintScalePolicy.ScaleMode.Fit,
-        JobName: OptionValue(args, "--job-name"));
+        Scale: ParseScale(OptionValue(args, "--scale")),
+        JobName: OptionValue(args, "--job-name"),
+        CalibrationPath: OptionValue(args, "--calibration"));
 
     var result = DialogPrinter.Run(opt, line =>
     {
@@ -208,3 +215,18 @@ static JsonObject ToJson(PrinterFormApplier.Outcome o)
 
     return json;
 }
+
+/// <summary>
+/// <c>--scale</c> 的值。**預設是 <c>actual</c>（1:1）**——做精密套印的唯一正確基準。
+/// </summary>
+/// <remarks>
+/// 另外三個只給排障用，不接任何使用者可見的設定（見 <c>PrintScalePolicy.ScaleMode</c> 的註解）：
+/// <c>fit</c> 是 2026-09 之前的行為，<c>fitphysical</c>／<c>stretch</c> 是二分法的探棒。
+/// </remarks>
+static PrintScalePolicy.ScaleMode ParseScale(string? v) => v switch
+{
+    "fit" => PrintScalePolicy.ScaleMode.Fit,
+    "fitphysical" => PrintScalePolicy.ScaleMode.FitPhysical,
+    "stretch" => PrintScalePolicy.ScaleMode.StretchPhysical,
+    _ => PrintScalePolicy.ScaleMode.ActualSize,
+};

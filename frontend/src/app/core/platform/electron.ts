@@ -112,6 +112,16 @@ export interface CeremonyBridge {
    * 那會讓客服永遠答不出「這張紙是哪條路印的」。
    */
   getPrintPath(): Promise<{ viaDialog: boolean }>;
+  /** 預設印表機的名稱（僅供畫面顯示）與雜湊（校正檔的 key）。 */
+  getDefaultPrinter(): Promise<{ name: string | null; hash: string | null }>;
+  /** 讀這台印表機的列印位置校正（mm）。printerHash 來自診斷紀錄的 `printerHash`。 */
+  getCalibration(printerHash: string): Promise<{ calibration: { dxMm: number; dyMm: number } }>;
+  /** 寫入校正；正值＝內容往右／往下移。單軸夾在 ±10mm。 */
+  setCalibration(
+    printerHash: string,
+    dxMm: number,
+    dyMm: number,
+  ): Promise<{ calibration: { dxMm: number; dyMm: number } }>;
   /**
    * 排障：中止卡住的列印對話框（決策 11 路徑）。
    *

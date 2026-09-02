@@ -18,6 +18,16 @@ public interface IReportRenderer
     byte[] RenderText(TextModel model, bool debugOverlay = false);
     byte[] RenderWorship(WorshipModel model);
     byte[] RenderWorshipCard(WorshipCardModel model, bool debugOverlay = false);
+
+    /// <summary>
+    /// 列印位置校正頁（A4 直，兩個已知座標的十字 ＋ 1cm 方格）。
+    /// </summary>
+    /// <remarks>
+    /// 沒有 model：這張紙不含任何報名資料，它是**工具**不是報表。
+    /// 用途見 <c>CalibrationRenderer</c>——1:1 送印之後，剩下的偏差只有機械進紙誤差，
+    /// 而那只能靠「每台印表機一組校正值」處理。
+    /// </remarks>
+    byte[] RenderCalibration();
 }
 
 public sealed record DataCardModel(

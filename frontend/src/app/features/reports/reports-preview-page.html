@@ -54,14 +54,25 @@
         </button>
       }
       <!--
-        「列印方式：檢視器／對話框」切換鈕已於 2026-08-29 下架。
-        它是 per-machine 持久化的，現場按一次就一直走對話框路徑——而 B9 對照組量出那條路徑
-        與檢視器**幾何不等價**（薦牌整份縮小、位置偏、要改橫印才對），等於一顆「把套印弄歪」
-        的鈕擺在排障列上，而且沒人知道自己按過。修好幾何之前不放回來。
-        真的需要那條路的機器（KYOCERA PA2000：檢視器路徑列印鈕是灰的）由我們改
-        config.json 的 printViaDialog，見 electron/config.ts 該欄位註解。
+        「列印方式：檢視器／對話框」切換鈕已於 2026-08-29 下架，**不會再放回來**。
+        2026-09-02（S4）起對話框路徑是唯一的正式路徑、檢視器降為逃生口（config.json 的
+        printViaViewer，見 electron/config.ts）。下架的理由在方向相反時同樣成立：
+        一個路徑開關是 per-machine 持久化的，現場按一次就一直用那條路，而且沒人知道自己按過。
       -->
       @if (printPath()?.viaDialog) {
+        <!--
+          列印校正（S2）：1:1 送印之後，剩下的偏差只有機械進紙誤差（±1~2mm，物理事實）。
+          做發票／支票／標籤的軟體一律用同一招——印一張校正頁、量出偏差、每台印表機記一組。
+          放在排障列是刻意的：它與「印表機設定」「自動選紙」是同一類東西（列印不正常時的現場動作）。
+        -->
+        <button
+          type="button"
+          class="btn btn-sm"
+          title="印出來的位置整體偏掉時用這個。印一張校正頁、量兩個數字填進去，之後這台印表機都會自動補正。"
+          (click)="toggleCalibration()"
+        >
+          列印校正
+        </button>
         <!--
           止血鍵（2026-08-18 客訴）：列印對話框是 modal、owner 綁預覽視窗，helper 一旦卡住，
           預覽視窗就一直按不動，現場唯一的出路是關掉整個程式。這顆鍵讓那個出路只砍 helper。
@@ -81,6 +92,44 @@
       <!-- 印歪 / 印不出來時，請使用者把這個資料夾裡的 print-*.log 傳回來 -->
       <button type="button" class="btn btn-sm" (click)="openPrintLog()">診斷紀錄</button>
     </section>
+
+    @if (calibrationOpen()) {
+      <section class="calibration-panel">
+        <h2>列印校正</h2>
+        <p class="hint">
+          印表機：{{ printerName() ?? '（讀不到）' }}　—　校正值是<strong>每台印表機各記一組</strong>，換印表機要重新校正
+        </p>
+        <ol class="steps">
+          <li>
+            按「列印校正頁」印出一張 A4，用直尺量「十字 A」的中心到紙張左邊緣、上邊緣的距離
+          </li>
+          <li>兩個都應該正好是 5.00 公分；量到的值減 5.00 再乘以 10，就是下面要填的數字</li>
+          <li>
+            紙上第 ③ 項（十字 A 到 B 的距離）對不上時，是<strong>整份被縮放</strong>，校正值救不了，
+            請把量到的數字回報給我們
+          </li>
+        </ol>
+        <form [formGroup]="calForm" class="cal-form">
+          <label>
+            橫向（公釐，正值往右）
+            <input type="number" step="0.5" formControlName="dxMm" />
+          </label>
+          <label>
+            縱向（公釐，正值往下）
+            <input type="number" step="0.5" formControlName="dyMm" />
+          </label>
+          <button type="button" class="btn btn-sm" [disabled]="calBusy()" (click)="printCalibrationSheet()">
+            列印校正頁
+          </button>
+          <button type="button" class="btn btn-sm btn-primary" [disabled]="calBusy()" (click)="saveCalibration()">
+            儲存
+          </button>
+        </form>
+        @if (calMessage(); as msg) {
+          <p class="cal-message">{{ msg }}</p>
+        }
+      </section>
+    }
   }
 
   <section class="form-bar">

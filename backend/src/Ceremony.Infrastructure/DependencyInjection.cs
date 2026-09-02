@@ -40,6 +40,7 @@ public static class DependencyInjection
         services.AddSingleton<TextRenderer>();
         services.AddSingleton<WorshipRenderer>();
         services.AddSingleton<WorshipCardRenderer>();
+        services.AddSingleton<CalibrationRenderer>();
         services.AddSingleton<IReportRenderer, QuestPdfReportRenderer>();
         services.AddSingleton<IPdfMerger, PdfSharpMerger>();
         services.AddScoped<IBackupService, SqlBackupService>();

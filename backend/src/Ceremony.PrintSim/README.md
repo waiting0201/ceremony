@@ -40,7 +40,9 @@ dotnet run --project backend/src/Ceremony.PrintSim -- \
 | `swapped` | 紙張方向與內容相反 ⇒ **B9 的重現條件** |
 | `a4` | 自動選紙失敗退回 A4 ⇒ `not-found` / `not-listed` 的實際後果 |
 
-`--legacy` 重現 2026-09-02 之前的行為（`FPDF_RenderPage` 的 rotate 寫死 0），用來做修正前後對照。
+`--scale actual|fit|fitphysical|stretch`（預設 **actual**，＝ helper 的預設）；
+`--cal-dx <mm>` / `--cal-dy <mm>` 模擬每台印表機的校正偏移；
+`--legacy` 重現 2026-09-02 之前的行為（fit ＋ rotate 寫死 0），用來做修正前後對照。
 
 ## 先決條件
 
@@ -49,11 +51,17 @@ dotnet run --project backend/src/Ceremony.PrintSim -- \
 
 ## 已知結果（2026-09-02）
 
-薦牌 `--profile swapped`：`--legacy` 縮放 **41.8%**（＝ B9 現場症狀），修正後 **92.7%**（與 `laser` 相同）。
+| 情境 | 縮放 |
+|---|---|
+| 薦牌 `--profile swapped --legacy`（修正前） | **41.8%** ＝ B9 現場症狀 |
+| 薦牌 `--profile swapped --scale fit`（S1 修正後） | 92.7%，與 `laser` 相同 ⇒ 方向問題解決 |
+| 六報表 `--profile laser --scale fit` | **92.7%～96.8%**，不是 100% |
+| 六報表 `--profile laser`（＝ `actual`，現行） | **100%** |
 
-⚠️ 同一輪量到一件更重要的事：**`laser`（紙張完全正確）下六種報表的縮放是 92.7%～96.8%，不是 100%**。
-那是 fit-to-printable-area 的必然結果，且倍率隨每台印表機的邊界而變。見
-`docs/blueprints/print-channel-electron.md` 的 2026-09-02 段。
+**那 3~7% 就是決策 12 換掉 fit 的理由**：倍率是 `min(可列印區/內容)`，而可列印區是每台印表機的
+硬體特性 ⇒ 座標不可攜。資料卡在 `--scale actual` 之下，黑字直接落在灰色樣板的同名欄位標題上；
+`--scale fit` 之下整組往中心飄（縮小置中的特徵）。見
+`docs/blueprints/print-channel-electron.md` 決策 12。
 
 ## 不隨產品出貨
 

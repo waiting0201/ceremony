@@ -17,6 +17,7 @@ public sealed class ReportsController(
     GenerateReceiptHandler receipt,
     GenerateTabletHandler tablet,
     GenerateTabletSampleHandler tabletSample,
+    GenerateCalibrationHandler calibration,
     GenerateTextHandler text,
     GenerateWorshipHandler worship,
     GenerateWorshipCardHandler worshipCard,
@@ -84,6 +85,21 @@ public sealed class ReportsController(
         var pdf = tabletSample.Handle(debugOverlay);
         AppendPageSize("tablet");
         return File(pdf, "application/pdf", "tablet-sample-5dead-5living.pdf");
+    }
+
+    /// <summary>列印位置校正頁 PDF（A4 直，兩個已知座標的十字 ＋ 1cm 方格）</summary>
+    /// <remarks>
+    /// **生產環境也要能用**——它是現場工具，不是 debugOverlay 那種開發用疊圖。
+    /// 1:1 送印之後剩下的偏差只有機械進紙誤差，而那只能靠「印一張、量一量、填兩個數字」處理。
+    /// 紙張用 A4：每台驅動都內建，自動選紙一定命中 ⇒ 校正頁本身不會因為選錯紙而測到假的偏差。
+    /// Blueprint: docs/blueprints/print-channel-electron.md 決策 12。
+    /// </remarks>
+    [HttpGet("calibration")]
+    public IActionResult Calibration()
+    {
+        var pdf = calibration.Handle();
+        AppendPageSize("calibration");
+        return File(pdf, "application/pdf", "print-calibration.pdf");
     }
 
     /// <summary>產生文牒 PDF (36.5×26.2cm 橫寬；2 變體)</summary>

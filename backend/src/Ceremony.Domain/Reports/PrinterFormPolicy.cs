@@ -94,6 +94,41 @@ public static class PrinterFormPolicy
         };
     }
 
+    /// <summary>走不走「自訂寬高」那條退路（**只有對話框路徑可以用**）。</summary>
+    public enum CustomSizeDecision
+    {
+        /// <summary>表單名比對沒選到，改用 <c>DMPAPER_USER</c> ＋ 自訂寬高。</summary>
+        Apply,
+
+        /// <summary>虛擬印表機——與 <see cref="FormApplyDecision.SkipVirtualPrinter"/> 同理，不碰。</summary>
+        SkipVirtualPrinter,
+
+        /// <summary>表單名已經選到了，不需要退路。</summary>
+        SkipFormSelected,
+    }
+
+    /// <summary>
+    /// 表單名比對之後，要不要退到自訂寬高。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>順序是刻意的：先試表單名，選不到才給寬高。</b> 表單那條是現行行為、已經驗過，風險最低；
+    /// 自訂寬高會改變幾何輸入（驅動可能夾到最近的內建紙），所以它是**退路**不是首選。
+    /// </para>
+    /// <para>
+    /// <c>not-found</c>／<c>not-listed</c>／<c>mismatch</c> 三格全部走退路，理由各自不同但結論相同：
+    /// 表單沒建、建了驅動列不出來、建錯尺寸——三種情況下「靠表單 ID」這條路都已經走不通，
+    /// 而它們正是現場最常見的三種狀態。9b 當年之所以在 <c>mismatch</c> 選擇不寫，
+    /// 是因為唯一的替代動作是**動全域 DEVMODE**；退路不碰全域狀態，那個取捨不成立。
+    /// </para>
+    /// </remarks>
+    public static CustomSizeDecision DecideCustomSize(FormApplyDecision formDecision) => formDecision switch
+    {
+        FormApplyDecision.Apply => CustomSizeDecision.SkipFormSelected,
+        FormApplyDecision.SkipVirtualPrinter => CustomSizeDecision.SkipVirtualPrinter,
+        _ => CustomSizeDecision.Apply,
+    };
+
     /// <summary>
     /// 決策對應到 helper 輸出的 <c>result</c> 字串。
     /// </summary>

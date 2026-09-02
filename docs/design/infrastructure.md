@@ -9,7 +9,7 @@ related_docs:
   - database-design.md
   - security.md
 keywords: [infrastructure, deployment, ci/cd, electron, ASP.NET Core, MSSQL, monitoring, prereq, sidecar, framework-dependent]
-last_updated: 2026-08-29 (**新增〈建完表單還沒完：表單至紙匣指派〉**〔現場：六張表單都建了、喜好設定下拉六張都看得到，程式卻只讀得到兩張，而且會隨「喜好設定現在選哪張」而變。根因是 `DC_PAPERNAMES`〈驅動內建＋已指派紙匣＋當前選中〉與「列印伺服器內容→表單」是兩份清單。`formResult` 表新增 `not-listed`〈建了但驅動沒列出，**不要重建表單**〉；⚠️ 紙匣數量是硬限制，這一步治標治不完〕。同日先前 2026-08-19 (**新增〈換新電腦／換新印表機時會怎樣〉**〔客戶提問「未來買新電腦或新印表機會出現同樣問題嗎」：把 2026-08 這輪故障拆成三類——①程式 bug 已修、與機器無關〈STA 卡死、關預覽跳錯誤框〉②驅動側的 `0x80010105` 可能隨新驅動重演，繞路〈列印方式：對話框〉已經做好**但預設是關**，所以**真正會重演的是預設值**而不是 bug ③導入步驟〈六張自訂表單要在新機器／新驅動重建、新印表機的不可列印邊界不同要重驗套印位置〉。**同時更正一段文件腐化**：「尺寸不符時程式仍會選它」是 2026-08-06 之前的行為，與同節決策 9b 矛盾〕。先前 2026-08-11 (**出廠種子對 config.json 的覆寫改為 per-key merge**〔現場：使用者關掉的「自動選紙」每次重開又變回開——種子只有連線五欄，舊寫法整包 assign 只撿回 `jwtKey`，於是 `printFormPreselect` / `apiPort` 這些本機欄位每次開機被清掉。規則收進 `electron/config-merge.ts` 的 `mergeConfig`，`/setup` 存檔同一條；另補一行 `app-start` 診斷紀錄，否則現場紀錄看不出「重開過」這件事〕。同日先前 (**列印排障 ②③④⑤ 的入口位置更正為「`/reports/preview` 頁面上方的列印排障列」**〔原寫「工具列」，而那條 toolbar 要先產出 PDF 才出現——故障時按不到。判準升級為：復位鍵的可見性不得依賴任何會被故障本身破壞的前提〕。先前 2026-08-10 (**排障 ④ 也變成按鈕、並寫死「復位步驟不可以放進安裝程式」**〔起因：客戶回報**找不到那些檔案**——「請到 `%APPDATA%\Ceremony` 刪某個檔」在現場等於做不到〕：④ 改為 `/reports/preview` 工具列的「**印表機設定**」鈕〔`rundll32 printui.dll,PrintUIEntry /e /n "<預設印表機>"`，叫出 Windows 自己的列印喜好設定，改一次紙按確定就覆寫掉壞掉的 DEVMODE——**寫入的是 Windows 不是我們**〕；新增一段 ⚠ 說明**為什麼不放進安裝程式**〔`perMachine` 的 NSIS 跑在提權帳號下 `$APPDATA` 可能指到別的 profile、一台多使用者只清得到一個、真正該復位的東西不是檔案、而 `print-form-restore.json` **刪掉比留著糟**（那是還原使用者原本紙張的唯一憑證）〕。同日先前 (**列印排障新增「現場自己按得到的止血鍵」與失敗印表機黑名單**〔決策 9d，客訴 KYOCERA PA2000 **按下檢視器列印鈕後整個程式卡死**、選不了別台印表機也關不掉預覽，只能重啟〕：排障表新增 ③〔`/reports/preview` 工具列的「自動選紙：開/關」，寺方自己按，原本只有環境變數那條 IT 才做得到〕與 ⑤〔按回「開」＝清 `print-form-printers.json` 黑名單〕；`formResult` 對照表新增 `skipped-printer-blocked` / `skipped-over-budget` / `skipped-disabled` / `skipped-helper-busy` 四格；資料流那行的 helper 參數改為 `--budget-ms 3000 [--blocked …]` 並註明**逾時不再 kill**。判準轉變：預檢〔9c〕擋的是「寫壞」，但這次的失敗模式是**接觸本身**，所以規則升級為「出過一次事就永遠不碰那台驅動」。先前 2026-08-08 (**列印排障步驟 ① 的分流判準修正**：「記事本也噴 ⇒ 與本程式無關」是錯的——每使用者預設 DEVMODE 共用且持久化，我們寫壞了記事本一樣噴；改為「先跑 ③ 止血 ＋ ④ 復位再測，仍噴才判給驅動」。起因是 KYOCERA PA2000 在 v2.4.2 之後仍回報 `0x80010105`，根因見 ../gotchas.md 同名條。先前 2026-08-06 (列印排障段新增 **`formResult` 對照表**〔七種結果各自代表什麼、現場該做什麼；重點是**只有 `exact` 會去動使用者的驅動設定**，其餘全是「什麼都沒做」〕；自訂紙張 runbook 補一條 ⚠ **尺寸錯的表單不再被自動選用**〔名稱對但超過 ±0.5mm → `mismatch` → 不寫每使用者預設 DEVMODE，改由標題提示手動選紙；推翻 2026-08-04 的「仍選它」，理由見 blueprints/print-channel-electron.md 決策 9b。**實務影響：舊系統留下的資料卡／薦牌／文牒三張表單沒重建之前，那三種報表就是每次手動選紙**〕。先前 2026-08-05 (新增「**列印排障：紙張預選出問題時**」段——2026-08-05 客訴「選了印表機卻跳『您的印表機已發生未預期的設定問題 0x80010105』」的產物：四步 runbook〔用**記事本**開印表機內容做三十秒分流〔記事本也噴＝純 Windows／驅動問題〕→ 取診斷紀錄的 `formResult`/`formError` → `CEREMONY_PRINTFORM_EXE` 指到不存在路徑當**現場止血開關**〔列印本身不受影響，只回到手動選紙〕→ 到「列印喜好設定」覆寫壞掉的 DEVMODE〕。止血開關的行為自此**受文件保證**，`electron/print-form.ts` 的 `helperPath()` 有對應註解。根因見 gotchas.md 與 blueprints/print-channel-electron.md 決策 9a。先前 2026-08-04 (列印通道資料流插入 `Ceremony.PrintForm.exe apply <type>`〔開視窗前依報表名把驅動的每使用者預設紙張選成對應自訂表單，best-effort 3s 逾時，失敗不影響列印〕；打包樹與 CI 步驟補 `resources/printform/`；**自訂紙張 runbook 語意升級**——表單名稱從「建議」變成契約〔程式依名稱比對，名稱不符＝完全不會被選到〕，表格加 reportType 欄，補 ±0.5mm 容差與「尺寸不符仍選它但標題與診斷紀錄帶 ⚠」。見 blueprints/print-channel-electron.md 決策 9。先前 2026-08-02 (**「列印通道」段改寫**：送印交回 Windows 原生列印對話框，程式只開 PDF 檢視器視窗；print-settings.json 與所有送印參數移除；自訂紙張 runbook 改標為「不做等於白改」〔Chromium 檢視器是 fit-to-printable-area 等比縮放，不像舊系統非等比拉滿，選錯紙就位置全跑掉〕。見 blueprints/print-channel-electron.md。先前 2026-07-31 (新增「列印通道」段：Electron 主行程送印、print-settings.json 與 config.json 分家的理由、webPreferences.plugins:true 必要條件、現場印表機自訂紙張 6 種尺寸 runbook（含舊 form 尺寸錯誤警告）；CORS WithExposedHeaders 追加 X-Report-Page-Size。先前 2026-07-28 (CORS 補 WithExposedHeaders(Content-Disposition, X-Signup-Count) 修正前端讀不到這兩個 header 的既有 bug；記錄批次列印 in-memory job store 對「單實例 sidecar」的部署依賴。先前 2026-07-01 prereq installer 改固定內建離線安裝檔，記錄 build/prereqs 兩檔來源與直接下載連結))))))))))))
+last_updated: 2026-09-02 (**列印通道 runbook 改寫：對話框路徑 ＋ 1:1 ＋ 每台校正**〔決策 12。① 現行資料流換成對話框路徑（自己叫 `PrintDlgW`、PDFium 畫到印表機 DC、**零 SetPrinter**），檢視器那一版降為逃生口小節 ② **換新電腦／新印表機的步驟大幅縮短**：不再需要建六張自訂表單、不再需要表單至紙匣指派（選不到會自動退到自訂寬高）；位置偏掉時走「列印校正」——印一張 A4、量十字 A 到紙緣應為 5.00cm、`(量到−5.00)×10` 填進去 ③ 新增排障速查表：`scalePct` 應為 100、`paperMatch` 應為 exact/rotated、`customSize` 與 `not-listed` 同時出現是正常的、`path` 是 dialog 還是走了逃生口。⚠️ 校正頁第 ③ 項（十字 A→B 應為 11×19cm）對不上時**不要硬填**，那是縮放不是位移〕。先前 2026-08-29 (**新增〈建完表單還沒完：表單至紙匣指派〉**〔現場：六張表單都建了、喜好設定下拉六張都看得到，程式卻只讀得到兩張，而且會隨「喜好設定現在選哪張」而變。根因是 `DC_PAPERNAMES`〈驅動內建＋已指派紙匣＋當前選中〉與「列印伺服器內容→表單」是兩份清單。`formResult` 表新增 `not-listed`〈建了但驅動沒列出，**不要重建表單**〉；⚠️ 紙匣數量是硬限制，這一步治標治不完〕。同日先前 2026-08-19 (**新增〈換新電腦／換新印表機時會怎樣〉**〔客戶提問「未來買新電腦或新印表機會出現同樣問題嗎」：把 2026-08 這輪故障拆成三類——①程式 bug 已修、與機器無關〈STA 卡死、關預覽跳錯誤框〉②驅動側的 `0x80010105` 可能隨新驅動重演，繞路〈列印方式：對話框〉已經做好**但預設是關**，所以**真正會重演的是預設值**而不是 bug ③導入步驟〈六張自訂表單要在新機器／新驅動重建、新印表機的不可列印邊界不同要重驗套印位置〉。**同時更正一段文件腐化**：「尺寸不符時程式仍會選它」是 2026-08-06 之前的行為，與同節決策 9b 矛盾〕。先前 2026-08-11 (**出廠種子對 config.json 的覆寫改為 per-key merge**〔現場：使用者關掉的「自動選紙」每次重開又變回開——種子只有連線五欄，舊寫法整包 assign 只撿回 `jwtKey`，於是 `printFormPreselect` / `apiPort` 這些本機欄位每次開機被清掉。規則收進 `electron/config-merge.ts` 的 `mergeConfig`，`/setup` 存檔同一條；另補一行 `app-start` 診斷紀錄，否則現場紀錄看不出「重開過」這件事〕。同日先前 (**列印排障 ②③④⑤ 的入口位置更正為「`/reports/preview` 頁面上方的列印排障列」**〔原寫「工具列」，而那條 toolbar 要先產出 PDF 才出現——故障時按不到。判準升級為：復位鍵的可見性不得依賴任何會被故障本身破壞的前提〕。先前 2026-08-10 (**排障 ④ 也變成按鈕、並寫死「復位步驟不可以放進安裝程式」**〔起因：客戶回報**找不到那些檔案**——「請到 `%APPDATA%\Ceremony` 刪某個檔」在現場等於做不到〕：④ 改為 `/reports/preview` 工具列的「**印表機設定**」鈕〔`rundll32 printui.dll,PrintUIEntry /e /n "<預設印表機>"`，叫出 Windows 自己的列印喜好設定，改一次紙按確定就覆寫掉壞掉的 DEVMODE——**寫入的是 Windows 不是我們**〕；新增一段 ⚠ 說明**為什麼不放進安裝程式**〔`perMachine` 的 NSIS 跑在提權帳號下 `$APPDATA` 可能指到別的 profile、一台多使用者只清得到一個、真正該復位的東西不是檔案、而 `print-form-restore.json` **刪掉比留著糟**（那是還原使用者原本紙張的唯一憑證）〕。同日先前 (**列印排障新增「現場自己按得到的止血鍵」與失敗印表機黑名單**〔決策 9d，客訴 KYOCERA PA2000 **按下檢視器列印鈕後整個程式卡死**、選不了別台印表機也關不掉預覽，只能重啟〕：排障表新增 ③〔`/reports/preview` 工具列的「自動選紙：開/關」，寺方自己按，原本只有環境變數那條 IT 才做得到〕與 ⑤〔按回「開」＝清 `print-form-printers.json` 黑名單〕；`formResult` 對照表新增 `skipped-printer-blocked` / `skipped-over-budget` / `skipped-disabled` / `skipped-helper-busy` 四格；資料流那行的 helper 參數改為 `--budget-ms 3000 [--blocked …]` 並註明**逾時不再 kill**。判準轉變：預檢〔9c〕擋的是「寫壞」，但這次的失敗模式是**接觸本身**，所以規則升級為「出過一次事就永遠不碰那台驅動」。先前 2026-08-08 (**列印排障步驟 ① 的分流判準修正**：「記事本也噴 ⇒ 與本程式無關」是錯的——每使用者預設 DEVMODE 共用且持久化，我們寫壞了記事本一樣噴；改為「先跑 ③ 止血 ＋ ④ 復位再測，仍噴才判給驅動」。起因是 KYOCERA PA2000 在 v2.4.2 之後仍回報 `0x80010105`，根因見 ../gotchas.md 同名條。先前 2026-08-06 (列印排障段新增 **`formResult` 對照表**〔七種結果各自代表什麼、現場該做什麼；重點是**只有 `exact` 會去動使用者的驅動設定**，其餘全是「什麼都沒做」〕；自訂紙張 runbook 補一條 ⚠ **尺寸錯的表單不再被自動選用**〔名稱對但超過 ±0.5mm → `mismatch` → 不寫每使用者預設 DEVMODE，改由標題提示手動選紙；推翻 2026-08-04 的「仍選它」，理由見 blueprints/print-channel-electron.md 決策 9b。**實務影響：舊系統留下的資料卡／薦牌／文牒三張表單沒重建之前，那三種報表就是每次手動選紙**〕。先前 2026-08-05 (新增「**列印排障：紙張預選出問題時**」段——2026-08-05 客訴「選了印表機卻跳『您的印表機已發生未預期的設定問題 0x80010105』」的產物：四步 runbook〔用**記事本**開印表機內容做三十秒分流〔記事本也噴＝純 Windows／驅動問題〕→ 取診斷紀錄的 `formResult`/`formError` → `CEREMONY_PRINTFORM_EXE` 指到不存在路徑當**現場止血開關**〔列印本身不受影響，只回到手動選紙〕→ 到「列印喜好設定」覆寫壞掉的 DEVMODE〕。止血開關的行為自此**受文件保證**，`electron/print-form.ts` 的 `helperPath()` 有對應註解。根因見 gotchas.md 與 blueprints/print-channel-electron.md 決策 9a。先前 2026-08-04 (列印通道資料流插入 `Ceremony.PrintForm.exe apply <type>`〔開視窗前依報表名把驅動的每使用者預設紙張選成對應自訂表單，best-effort 3s 逾時，失敗不影響列印〕；打包樹與 CI 步驟補 `resources/printform/`；**自訂紙張 runbook 語意升級**——表單名稱從「建議」變成契約〔程式依名稱比對，名稱不符＝完全不會被選到〕，表格加 reportType 欄，補 ±0.5mm 容差與「尺寸不符仍選它但標題與診斷紀錄帶 ⚠」。見 blueprints/print-channel-electron.md 決策 9。先前 2026-08-02 (**「列印通道」段改寫**：送印交回 Windows 原生列印對話框，程式只開 PDF 檢視器視窗；print-settings.json 與所有送印參數移除；自訂紙張 runbook 改標為「不做等於白改」〔Chromium 檢視器是 fit-to-printable-area 等比縮放，不像舊系統非等比拉滿，選錯紙就位置全跑掉〕。見 blueprints/print-channel-electron.md。先前 2026-07-31 (新增「列印通道」段：Electron 主行程送印、print-settings.json 與 config.json 分家的理由、webPreferences.plugins:true 必要條件、現場印表機自訂紙張 6 種尺寸 runbook（含舊 form 尺寸錯誤警告）；CORS WithExposedHeaders 追加 X-Report-Page-Size。先前 2026-07-28 (CORS 補 WithExposedHeaders(Content-Disposition, X-Signup-Count) 修正前端讀不到這兩個 header 的既有 bug；記錄批次列印 in-memory job store 對「單實例 sidecar」的部署依賴。先前 2026-07-01 prereq installer 改固定內建離線安裝檔，記錄 build/prereqs 兩檔來源與直接下載連結))))))))))))
 ---
 
 ## 部署型態（**2026-05-28 改為 Sidecar 架構**）
@@ -262,7 +262,62 @@ Electron main 開機先偵測 client 是否裝齊必要元件，缺了走 `/prer
 - **路徑可讀限制**：API process 須讀得到 `Backup:Directory`。prod sidecar 模式建議 `Backup:Directory` 設 **UNC 共用**（`\\dbserver\Backups\Ceremony\`），讓 SQL Server 服務帳號可寫、client API process 可讀；dev docker MSSQL 的容器內路徑 API 端讀不到 → download 回 404（屬已知限制，dev 不影響備份本身）。
 - 瀏覽器 fallback（非 Electron）：`BackupApi.fetchBlob` 抓 blob + `<a download>` 另存。
 
-### 列印通道（**2026-08-02 改寫：回歸舊系統形狀**）
+### 列印通道（**2026-09-02 改寫：對話框路徑 ＋ 1:1 ＋ 每台校正**）
+
+> 以下是**現行**資料流。2026-08-02 那一版（檢視器路徑）的說明保留在下一小節，
+> 它現在是**逃生口**，不是預設。
+
+```
+按列印
+  → main：Electron net GET {apiBase}{apiPath}（帶 Bearer，串流落 %TEMP%/ceremony-print/）
+  → 決定路徑：對話框（預設）／檢視器（config.json 的 printViaViewer=true，或 helper 缺檔自動退回）
+  → 開預覽視窗（我們自己的 wrapper 頁：上方一列「列印／關閉」，下方 PDF）
+  → 使用者按「列印」
+      → resources/printform/Ceremony.PrintForm.exe print <pdf> --owner <hwnd> --report <type>
+                --calibration %APPDATA%/Ceremony/print-calibration.json
+        ↳ ① 依中文表單名比對驅動紙張清單；選不到就退到**自訂寬高**（DMPAPER_USER）
+             —— 改的是我們自己帶進對話框的 DEVMODE copy，**零 SetPrinter**
+           ② comdlg32!PrintDlgW（舊版對話框，有「內容」「頁面範圍」）
+           ③ PDFium 逐頁畫到印表機 DC：**1:1 實際大小、錨定實體紙左上角 ＋ 該台的校正偏移**
+  → 視窗 closed → 刪 temp
+```
+
+**與舊路徑的三個關鍵差異**：
+
+1. **不寫任何系統共用狀態**（沒有 `SetPrinter`、沒有還原 journal）⇒ 不會外溢到 Word/Excel。
+2. **縮放是 1:1，不是 fit**。fit 的倍率是每台印表機可列印區的函數 ⇒ 座標不可攜（實測薦牌會縮到 92.7%）。
+3. **紙張不再依賴「表單至紙匣指派」**：表單名選不到時直接給驅動寬高。
+
+#### 換新電腦／新印表機要做什麼（現行）
+
+1. 安裝程式、設定預設印表機。**不需要再建六張自訂表單、不需要做表單至紙匣指派**
+   （表單名比對仍是第一選擇；選不到會自動退到自訂寬高）。
+2. 印一張報表看看。位置整體偏掉的話 → 第 3 步；位置對就結束了。
+3. **列印校正**（報表列印頁上方排障列 → 「列印校正」）：
+   - 按「列印校正頁」印一張 A4
+   - 用直尺量「十字 A」中心到紙張左邊緣、上邊緣的距離，兩個都應該是 **5.00 公分**
+   - `(量到的值 − 5.00) × 10` 就是要填的數字（公釐），填進「橫向／縱向」後按儲存
+   - ⚠️ 紙上第 ③ 項（十字 A 到 B 應為 11.00 × 19.00 公分）**對不上就不要硬填**——
+     那代表是「整份被縮放」不是位置偏，校正值救不了，要回報給我們
+4. 校正值存在 `%APPDATA%/Ceremony/print-calibration.json`，**每台印表機一組**，
+   key 是印表機名稱的雜湊（原始名稱不落檔）。換印表機要重新校正一次；刪掉檔案即回到未校正。
+
+#### 排障：先看診斷紀錄的這幾格
+
+`%APPDATA%/Ceremony/logs/print-YYYYMMDD.log`，一行 JSON：
+
+| 欄位 | 正常值 | 不正常代表什麼 |
+|---|---|---|
+| `scalePct` | **100** | 不是 100 ⇒ 沒走 1:1，或紙選錯了 |
+| `paperMatch` | `exact` / `rotated` | `mismatch` ⇒ 驅動用的不是這份報表的紙，**整份會印在錯的位置** |
+| `paperMm` | 該報表的尺寸 | 驅動**實際採用**的紙（`formResult` 只說我們寫了什麼） |
+| `rotate` | 0 或 1 | 只會是這兩個值 |
+| `customSize` | 有值＝走了自訂寬高退路 | 與 `formResult: not-listed` 同時出現是**正常**的 |
+| `calMm` | 有校正才出現 | — |
+| `path` | `dialog` | `viewer` ⇒ 走了逃生口，看 `fallback` 是 `config` 還是 `helper-missing` |
+| `technology` | — | 不是 DT_RASPRINTER ⇒ 退化成整頁點陣圖 |
+
+### 列印通道（舊路徑，**2026-09-02 起為逃生口**）
 
 程式只負責把 PDF 開在預覽視窗，**送印本身交給 Windows 原生列印對話框**（印表機／份數／紙張／
 方向／頁面範圍）。完整背景與決策見 [print-channel-electron.md](../blueprints/print-channel-electron.md)。

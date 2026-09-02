@@ -44,6 +44,10 @@ public static class ReportPageSizes
         ["text"] = new(36.5, 26.2, "文牒"),              // 文牒超寬
         ["worship"] = new(21.0, 29.6, "普桌"),           // 普桌（比 A4 少 0.1cm，沿用 RDLC 值）
         ["worshipcard"] = new(21.0, 14.8, "普桌資料卡"),  // 普桌資料卡，A5 橫（舊系統無此報表，名稱來自現場 runbook）
+        // 列印位置校正頁（2026-09-02 / S2）。**這是工具不是業務報表**，但它走同一條送印通道，
+        // 所以必須有紙張尺寸與表單名。刻意用 A4：每台驅動都內建 ⇒ 自動選紙一定命中，
+        // 校正頁本身不會因為選錯紙而測到假的偏差。
+        ["calibration"] = new(21.0, 29.7, "A4"),
     };
 
     /// <summary>report type（datacard / receipt / …）→ 紙張尺寸。key 比對忽略大小寫。</summary>
@@ -55,4 +59,55 @@ public static class ReportPageSizes
         size = default;
         return false;
     }
+
+    /// <summary>驅動實際採用的紙，跟這份報表要的紙對不對得上。</summary>
+    public enum PaperMatch
+    {
+        /// <summary>尺寸相符。</summary>
+        Exact,
+
+        /// <summary>尺寸相符但長寬對調——我們會自動旋轉，所以這不是錯誤。</summary>
+        Rotated,
+
+        /// <summary>不是這張紙。1:1 之下代表整份會印在錯的位置上。</summary>
+        Mismatch,
+    }
+
+    /// <summary>
+    /// 拿 <c>GetDeviceCaps</c> 量到的實體紙尺寸（mm）比對這份報表要的紙。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>這是「自動選紙到底有沒有生效」唯一直接的證據。</b>
+    /// <c>formResult</c> 說的是「我們寫了什麼」，這裡說的是「驅動最後用了什麼」——
+    /// 兩者可以不一致（驅動靜默忽略自訂尺寸、或夾到最近的內建紙）。
+    /// 而在 <see cref="PrintScalePolicy.ScaleMode.ActualSize"/> 之下，紙錯了就是整份印在錯的位置，
+    /// 沒有 fit 幫忙把它縮進紙裡遮掩過去。
+    /// </para>
+    /// <para>
+    /// 容差 1.5mm 比表單比對的 ±0.5mm 寬：這裡的值是從
+    /// <c>PHYSICALWIDTH / LOGPIXELSX × 25.4</c> 反推的，本身就有 DPI 取整的誤差
+    /// （600dpi 下一個像素就是 0.042mm，而寬高各自四捨五入）。太緊會把正確的紙誤判成不符。
+    /// </para>
+    /// </remarks>
+    public static PaperMatch MatchPaper(PageSize page, double paperWidthMm, double paperHeightMm)
+    {
+        const double ToleranceMm = 1.5;
+
+        if (paperWidthMm <= 0 || paperHeightMm <= 0) return PaperMatch.Mismatch;
+
+        bool Near(double a, double b) => Math.Abs(a - b) <= ToleranceMm;
+
+        if (Near(paperWidthMm, page.WidthMm) && Near(paperHeightMm, page.HeightMm)) return PaperMatch.Exact;
+        if (Near(paperWidthMm, page.HeightMm) && Near(paperHeightMm, page.WidthMm)) return PaperMatch.Rotated;
+        return PaperMatch.Mismatch;
+    }
+
+    /// <summary>寫進診斷紀錄的字串。</summary>
+    public static string ToResult(PaperMatch match) => match switch
+    {
+        PaperMatch.Exact => "exact",
+        PaperMatch.Rotated => "rotated",
+        _ => "mismatch",
+    };
 }

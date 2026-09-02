@@ -86,6 +86,20 @@ export interface PrintDialogOutcome {
   scalePct?: number;
   /** 驅動最後實際採用的紙張尺寸（mm）。`formResult` 說的是我們寫了什麼，這格說的是驅動用了什麼。 */
   paperMm?: string;
+  /**
+   * 驅動實際採用的紙跟這份報表要的紙對不對得上：`exact` / `rotated`（會自動轉，不是錯誤）/ `mismatch`。
+   *
+   * ⚠️ 1:1 之下 `mismatch` 就是**整份印在錯的位置**——沒有 fit 幫忙縮進紙裡遮掩過去。
+   */
+  paperMatch?: string;
+  /** 表單名選不到時走了「自訂寬高」退路，值是實際給驅動的尺寸（例：`115x255mm`）。 */
+  customSize?: string;
+  /** 這台印表機的位置校正值（mm），沒校正時不出現。 */
+  calMm?: string;
+  /** 校正檔讀不到時的原因；讀得到就不出現。 */
+  calResult?: string;
+  /** 印表機名稱的雜湊（**原始名稱一律不寫**，見 design/security.md）。 */
+  printerHash?: string;
   technology?: number;
   win32?: number;
   error?: string;
@@ -100,7 +114,15 @@ export function printDialogArgs(
     reportType?: string | null;
     noForm?: boolean;
     devmodeSource?: 'printer' | 'user' | 'none';
-    scale?: 'fit' | 'stretch';
+    /**
+     * 送印縮放。**不傳＝helper 的預設 `actual`（1:1）**，那是唯一會用在正式送印上的模式。
+     *
+     * ⚠️ 其餘三個只給排障，**不得接上任何使用者可見的設定**——那是 v2.3.7／v2.3.8
+     * 那三個軸（margins／scaleFactor／pageSize）的復活，代價是整份座標表作廢。
+     */
+    scale?: 'actual' | 'fit' | 'fitphysical' | 'stretch';
+    /** 校正檔路徑；helper 依**使用者實際選中的印表機**查，查不到就當沒有校正。 */
+    calibrationPath?: string | null;
     jobName?: string | null;
   } = {},
 ): string[] {
@@ -110,6 +132,7 @@ export function printDialogArgs(
   if (opts.noForm) args.push('--no-form');
   if (opts.devmodeSource) args.push('--devmode-source', opts.devmodeSource);
   if (opts.scale) args.push('--scale', opts.scale);
+  if (opts.calibrationPath) args.push('--calibration', opts.calibrationPath);
   if (opts.jobName) args.push('--job-name', opts.jobName);
   return args;
 }
@@ -147,7 +170,7 @@ export function parsePrintLine(line: string): Partial<PrintDialogOutcome> | null
 
   for (const k of ['formResult', 'formTarget', 'devmodeSource', 'range', 'dpi',
     'printablePx', 'physicalPx', 'offsetPx', 'destRect', 'destRectPhysical', 'pagePt',
-    'paperMm', 'error'] as const) {
+    'paperMm', 'paperMatch', 'customSize', 'calMm', 'calResult', 'printerHash', 'error'] as const) {
     if (typeof o[k] === 'string') out[k] = o[k] as string;
   }
   for (const k of ['formKind', 'pages', 'pageCount', 'copies', 'technology', 'win32', 'ms',
@@ -168,7 +191,8 @@ export function printDialogLogFields(o: PrintDialogOutcome): Record<string, unkn
   const f: Record<string, unknown> = { path: 'dialog', printResult: o.result };
   for (const k of ['formResult', 'formTarget', 'formKind', 'devmodeSource', 'pages', 'pageCount',
     'copies', 'range', 'dpi', 'printablePx', 'physicalPx', 'offsetPx', 'destRect',
-    'destRectPhysical', 'pagePt', 'rotate', 'scalePct', 'paperMm',
+    'destRectPhysical', 'pagePt', 'rotate', 'scalePct', 'paperMm', 'paperMatch',
+    'customSize', 'calMm', 'calResult', 'printerHash',
     'technology', 'win32', 'error', 'ms', 'jobId'] as const) {
     if (o[k] !== undefined) f[k] = o[k];
   }
@@ -253,10 +277,22 @@ export function printDialogFinalMessage(o: PrintDialogOutcome): { ok: boolean; t
  * 只講「現在該怎麼辦」。
  */
 export function printFormNoticeForDialog(o: PrintDialogOutcome): string | null {
+  const form = o.formTarget ? `「${o.formTarget}」` : '對應的';
+
+  // ⚠️ 2026-09-02（S3）：paperMatch 優先於 formResult。
+  // formResult 說的是「我們寫了什麼」，paperMatch 是**裝置實際採用**的紙（GetDeviceCaps 量的）。
+  // 自訂寬高退路成功時 formResult 仍然是 not-listed／not-found，但紙其實已經對了——
+  // 這時再叫使用者「自己去選紙」是錯的指示，而且會讓一個已經修好的問題看起來還在。
+  if (o.paperMatch === 'exact' || o.paperMatch === 'rotated') return null;
+
+  if (o.paperMatch === 'mismatch') {
+    // 1:1 送印之下紙錯了就是整份印在錯的位置，沒有 fit 幫忙縮進紙裡遮掩過去 ⇒ 講重一點。
+    const used = o.paperMm ? `（實際用的是 ${o.paperMm}mm）` : '';
+    return `印表機用的紙不是${form}${used}，這樣會印在錯的位置——請在列印視窗改選正確的紙張`;
+  }
+
   // 沒有 formResult ＝ 這次根本沒要求選紙（使用者關掉自動選紙，或沒帶 reportType）。
   if (!o.formResult || o.formResult === 'exact') return null;
-
-  const form = o.formTarget ? `「${o.formTarget}」` : '對應的';
   if (o.formResult === 'not-found') {
     return `這台印表機沒有${form}紙張設定，請在列印視窗自己選紙`;
   }

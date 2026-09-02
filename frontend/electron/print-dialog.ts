@@ -8,7 +8,7 @@ import { spawn } from 'child_process';
 import { existsSync } from 'fs';
 import type { BrowserWindow } from 'electron';
 import { logPrintEvent } from './print-log';
-import { helperExePath } from './print-form';
+import { calibrationPath, helperExePath } from './print-form';
 import {
   parsePrintLine,
   printDialogArgs,
@@ -97,6 +97,8 @@ export async function printViaDialog(opt: DialogPrintOptions): Promise<{ result:
     owner: ownerHandle,
     reportType: opt.reportType,
     noForm: opt.noForm,
+    // 刻意不傳 scale：helper 的預設就是 1:1（actual），少一個能被誤設的旋鈕。
+    calibrationPath: calibrationPath(),
     jobName: opt.jobName,
   });
 

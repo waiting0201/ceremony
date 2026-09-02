@@ -361,6 +361,138 @@ public class PrintScalePolicyTests
         PrintScalePolicy.ScalePercent(0, 0, DataCard600Dpi, default).Should().Be(0);
     }
 
+    // ───────────── ActualSize：1:1 錨定實體紙，正式送印用的模式 ─────────────
+
+    [Fact]
+    public void ActualSize_內容尺寸不隨印表機邊界改變_這就是它取代Fit的全部理由()
+    {
+        // 同一份薦牌，三台邊界不同的機器 ⇒ 墨跡尺寸必須完全相同。
+        // Fit 之下這三台會給 92.7% / 85% / 100%，那正是「換一台印表機位置又跑掉」。
+        int w = (int)Math.Round(11.5 / 2.54 * 600);
+        int h = (int)Math.Round(25.5 / 2.54 * 600);
+
+        foreach (var offset in new[] { 0, 99, 200 })
+        {
+            var d = new DeviceMetrics(2717 - offset * 2, 6024 - offset * 2, 2717, 6024, offset, offset, 600, 600);
+            var r = Compute(TabletWpt, TabletHpt, d, ScaleMode.ActualSize);
+
+            r.Width.Should().BeCloseTo(w, 2, $"邊界 {offset}px 不該改變內容尺寸");
+            r.Height.Should().BeCloseTo(h, 2);
+            PrintScalePolicy.ScalePercent(TabletWpt, TabletHpt, d, r)
+                .Should().BeApproximately(100, 0.2);
+        }
+    }
+
+    [Fact]
+    public void ActualSize_錨在紙的左上角_不是可列印區也不是置中()
+    {
+        var d = DataCard600Dpi;
+        var r = Compute(CmToPoints(21.0), CmToPoints(14.8), d, ScaleMode.ActualSize);
+
+        // DC 原點是可列印區左上角 ⇒ 紙的左上角在 (-offset, -offset)。
+        r.X.Should().Be(-d.OffsetXPx);
+        r.Y.Should().Be(-d.OffsetYPx);
+    }
+
+    [Fact]
+    public void ActualSize_紙比內容小也不縮_選錯紙要看得見不是靜默rescale()
+    {
+        // 薦牌內容配到 A5 橫的紙：1:1 之下會超出紙外，這是**正確**行為。
+        var d = DataCard600Dpi;
+        var r = Compute(TabletWpt, TabletHpt, d, ScaleMode.ActualSize);
+
+        PrintScalePolicy.ScalePercent(TabletWpt, TabletHpt, d, r).Should().BeApproximately(100, 0.2);
+        (r.X + r.Width > d.PrintableWidthPx || r.Y + r.Height > d.PrintableHeightPx)
+            .Should().BeTrue("超出去才對——夾住就把『選錯紙』偷偷變成『整份被縮』");
+    }
+
+    [Fact]
+    public void ActualSize_方向仍跟著紙走()
+    {
+        var d = Tablet600DpiLandscape;
+        var r = Compute(TabletWpt, TabletHpt, d, ScaleMode.ActualSize);
+
+        r.Rotate.Should().Be(1, "驅動把紙回報成橫的時候還是要轉，否則內容側躺");
+        // 轉了之後長寬互換：寬邊是 25.5cm。
+        r.Width.Should().BeCloseTo((int)Math.Round(25.5 / 2.54 * 600), 2);
+    }
+
+    // ───────────── 校正偏移 ─────────────
+
+    [Fact]
+    public void 校正只加位移_不動尺寸()
+    {
+        var d = DataCard600Dpi;
+        var baseline = Compute(CmToPoints(21.0), CmToPoints(14.8), d, ScaleMode.ActualSize);
+        var moved = Compute(CmToPoints(21.0), CmToPoints(14.8), d, ScaleMode.ActualSize,
+            new PrintCalibration(2.0, -3.0));
+
+        moved.Width.Should().Be(baseline.Width);
+        moved.Height.Should().Be(baseline.Height);
+        (moved.X - baseline.X).Should().Be((int)Math.Round(2.0 / 25.4 * 600));
+        (moved.Y - baseline.Y).Should().Be((int)Math.Round(-3.0 / 25.4 * 600));
+    }
+
+    [Fact]
+    public void 校正被夾在正負十mm_超過就代表病因不在校正層()
+    {
+        var d = DataCard600Dpi;
+        var huge = Compute(CmToPoints(21.0), CmToPoints(14.8), d, ScaleMode.ActualSize,
+            new PrintCalibration(999, -999));
+        var limit = Compute(CmToPoints(21.0), CmToPoints(14.8), d, ScaleMode.ActualSize,
+            new PrintCalibration(PrintCalibration.LimitMm, -PrintCalibration.LimitMm));
+
+        huge.Should().Be(limit);
+    }
+
+    [Fact]
+    public void 校正的NaN當成零_打錯的校正檔不該讓列印失敗()
+    {
+        var d = DataCard600Dpi;
+        var bad = Compute(CmToPoints(21.0), CmToPoints(14.8), d, ScaleMode.ActualSize,
+            new PrintCalibration(double.NaN, double.PositiveInfinity));
+
+        bad.Should().Be(Compute(CmToPoints(21.0), CmToPoints(14.8), d, ScaleMode.ActualSize));
+    }
+
+    [Theory]
+    [InlineData(ScaleMode.Fit)]
+    [InlineData(ScaleMode.FitPhysical)]
+    [InlineData(ScaleMode.StretchPhysical)]
+    public void 校正只作用於ActualSize_其餘模式是排障用不得多一個變數(ScaleMode mode)
+    {
+        var d = DataCard600Dpi;
+        Compute(CmToPoints(21.0), CmToPoints(14.8), d, mode, new PrintCalibration(5, 5))
+            .Should().Be(Compute(CmToPoints(21.0), CmToPoints(14.8), d, mode));
+    }
+
+    [Fact]
+    public void ActualSize_六種報表都算得出且都是百分之百()
+    {
+        foreach (var (type, size) in ReportPageSizes.All)
+        {
+            // 每種報表配自己那張紙（＝自動選紙成功時的樣子）。
+            int pw = (int)Math.Round(size.WidthCm / 2.54 * 600);
+            int ph = (int)Math.Round(size.HeightCm / 2.54 * 600);
+            var d = new DeviceMetrics(pw - 198, ph - 198, pw, ph, 99, 99, 600, 600);
+
+            var wpt = CmToPoints(size.WidthCm);
+            var hpt = CmToPoints(size.HeightCm);
+            var r = Compute(wpt, hpt, d, ScaleMode.ActualSize);
+
+            r.IsEmpty.Should().BeFalse($"報表 {type}");
+            r.Rotate.Should().Be(0, $"報表 {type} 配對的紙方向一致");
+            PrintScalePolicy.ScalePercent(wpt, hpt, d, r).Should().BeApproximately(100, 0.2, $"報表 {type}");
+        }
+    }
+
+    [Fact]
+    public void ActualSize_實體紙為零回空矩形()
+    {
+        var d = DataCard600Dpi with { PhysicalWidthPx = 0 };
+        Compute(CmToPoints(21.0), CmToPoints(14.8), d, ScaleMode.ActualSize).IsEmpty.Should().BeTrue();
+    }
+
     // ───────────── 防呆 ─────────────
 
     [Theory]

@@ -62,6 +62,34 @@ public static class PrintScalePolicy
         StretchPhysical,
 
         /// <summary>
+        /// **1:1 實際大小**，錨定實體紙的左上角——正式送印用的模式。
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b>為什麼要換掉 <see cref="Fit"/></b>：fit 的倍率是 <c>min(可列印區 / 內容)</c>，
+        /// 而可列印區是**每台印表機的硬體特性**（不可列印邊界從 4mm 到 8mm 都有）
+        /// ⇒ 同一份 PDF 在不同機器上就是不同大小。實測（`Ceremony.PrintSim`，四邊 4.2mm）：
+        /// 薦牌 92.7%、資料卡 94.3%、普桌 96.0%、文牒 96.8%——**紙越窄縮得越多**。
+        /// 薦牌 7.3% 在 25.5cm 上是 1.9cm，是 ±0.05cm 容許值的 19 倍。
+        /// 也就是說「在某一台上驗收 ±0.05cm」在 fit 之下**證明不了在別台上也對**。
+        /// 做精密套印的正確基準只有 1:1，機械誤差走 <see cref="PrintCalibration"/>。
+        /// </para>
+        /// <para>
+        /// <b>錨點是紙的左上角，不是置中。</b> PDF 的頁面尺寸**就是**那張預印紙的尺寸
+        /// （<see cref="ReportPageSizes"/>），座標也是從紙的左上角量的 ⇒ 對齊角落才是恆等變換。
+        /// 紙與內容尺寸相同時置中與靠角完全一樣；不同時（＝選錯紙）靠角的行為可預測，
+        /// 而置中會讓偏移量隨紙張大小浮動，更難診斷。
+        /// </para>
+        /// <para>
+        /// <b>⚠️ 刻意不夾進可列印區，也刻意不在紙比內容小時縮。</b>
+        /// 落在硬體邊界內的內容本來就印不出來（見 docs/gotchas.md「不可列印邊界會整欄吃掉
+        /// Left &lt; 0.5cm 的欄位」）；夾進去只會把「被裁掉」偷偷變成「整份被縮」，而後者更難察覺。
+        /// 紙比內容小是**選錯紙**，要靠 <c>paperMm</c> 與當下警語講出來，不是靜默 rescale 一張套印表單。
+        /// </para>
+        /// </remarks>
+        ActualSize,
+
+        /// <summary>
         /// 與 <see cref="Fit"/> 完全相同，只是 fit 的基準換成**整張實體紙**而不是可列印區。
         /// </summary>
         /// <remarks>
@@ -146,10 +174,22 @@ public static class PrintScalePolicy
     /// 回空而不是丟例外：這條路上唯一比「印歪」更糟的是「整個列印流程炸掉」，
     /// 而 <see cref="DestRect.IsEmpty"/> 讓呼叫端有機會記一行診斷再跳過該頁。
     /// </remarks>
-    public static DestRect Compute(double pageWidthPt, double pageHeightPt, DeviceMetrics d, ScaleMode mode)
+    /// <param name="calibration">
+    /// 每台印表機的位置校正（mm）。只有 <see cref="ScaleMode.ActualSize"/> 會用它——
+    /// 其餘模式是診斷／排障用，多一個變數就不純了。
+    /// </param>
+    public static DestRect Compute(
+        double pageWidthPt, double pageHeightPt, DeviceMetrics d, ScaleMode mode,
+        PrintCalibration calibration = default)
     {
         if (pageWidthPt <= 0 || pageHeightPt <= 0) return default;
         if (d.DpiX <= 0 || d.DpiY <= 0) return default;
+
+        if (mode == ScaleMode.ActualSize)
+        {
+            if (d.PhysicalWidthPx <= 0 || d.PhysicalHeightPx <= 0) return default;
+            return ActualSizeRect(pageWidthPt, pageHeightPt, d, calibration.Clamped());
+        }
 
         if (mode == ScaleMode.StretchPhysical)
         {
@@ -172,6 +212,29 @@ public static class PrintScalePolicy
         return FitInto(pageWidthPt, pageHeightPt, d, d.PrintableWidthPx, d.PrintableHeightPx,
             0, 0, clamp: true);
     }
+
+    /// <summary>1:1 放在紙的左上角（＋校正位移）。</summary>
+    private static DestRect ActualSizeRect(
+        double pageWidthPt, double pageHeightPt, DeviceMetrics d, PrintCalibration cal)
+    {
+        // 方向仍要跟著紙走：驅動把同一張紙回報成橫的時候，內容還是得轉，否則就是側躺。
+        bool rotate = ShouldRotate(pageWidthPt, pageHeightPt, d.PhysicalWidthPx, d.PhysicalHeightPx);
+
+        double srcXPt = rotate ? pageHeightPt : pageWidthPt;
+        double srcYPt = rotate ? pageWidthPt : pageHeightPt;
+
+        int w = (int)Math.Round(srcXPt / PointsPerInch * d.DpiX);
+        int h = (int)Math.Round(srcYPt / PointsPerInch * d.DpiY);
+        if (w <= 0 || h <= 0) return default;
+
+        // DC 原點是可列印區左上角 ⇒ 紙的左上角在 (-offset, -offset)。校正是唯一加在這裡的位移。
+        int x = -d.OffsetXPx + MmToPx(cal.DxMm, d.DpiX);
+        int y = -d.OffsetYPx + MmToPx(cal.DyMm, d.DpiY);
+
+        return new DestRect(x, y, w, h, rotate ? 1 : 0);
+    }
+
+    private static int MmToPx(double mm, int dpi) => (int)Math.Round(mm / 25.4 * dpi);
 
     /// <summary>等比 fit 到 <paramref name="boxW"/>×<paramref name="boxH"/> 並置中；原點平移 (originX, originY)。</summary>
     private static DestRect FitInto(

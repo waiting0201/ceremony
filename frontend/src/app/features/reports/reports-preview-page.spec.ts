@@ -71,9 +71,12 @@ describe('ReportsPreviewPage（列印排障列）', () => {
 
     const bar = fixture.nativeElement.querySelector('.trouble-bar');
     expect(bar).not.toBeNull();
-    // ⚠️ 這串裡**不該**再出現「列印方式」——那顆切換鈕 2026-08-29 下架
-    // （per-machine 持久化 + 兩條路徑幾何不等價 ⇒ 按一次就一直印歪，見 B9）。
-    // 這條斷言就是它的下架鎖：唯一入口是 config.json 的 printViaDialog。
+    // ⚠️ 這串裡**不該**出現「列印方式」——那顆切換鈕 2026-08-29 下架，而且不會再放回來
+    // （路徑開關是 per-machine 持久化的，按一次就一直用那條路且沒人知道自己按過）。
+    // 這條斷言就是它的下架鎖，在 2026-09-02 翻預設之後仍然有效（只是方向反過來）。
+    //
+    // 這個 stub 走的是**檢視器路徑**（viaDialog:false），所以沒有「列印校正」與止血鍵——
+    // 那兩顆都只在對話框路徑有意義。
     expect(labels(fixture, '.trouble-bar')).toEqual([
       '印表機設定',
       '自動選紙：開',
@@ -98,10 +101,12 @@ describe('ReportsPreviewPage（列印排障列）', () => {
     const fixture = create();
     await settle(fixture);
 
-    // 走對話框路徑（＝ config.json 打開的那種機器）只多出止血鍵，沒有切換鈕。
+    // 走對話框路徑（2026-09-02 起是正式路徑）多出兩顆：列印校正（S2）與止血鍵。
+    // 仍然沒有切換鈕——下架鎖見上一條測試。
     expect(labels(fixture, '.trouble-bar')).toEqual([
       '印表機設定',
       '自動選紙：開',
+      '列印校正',
       '中止列印視窗',
       '診斷紀錄',
     ]);

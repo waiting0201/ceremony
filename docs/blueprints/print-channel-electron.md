@@ -17,7 +17,7 @@ related_docs:
   - ../design/performance.md
   - ../gotchas.md
 keywords: [列印, 印表機, 紙張, 自訂表單, PaperSizes, DEVMODE, SetPrinter, PrintDlgEx, 原生對話框, 預覽視窗, PDF viewer, plugins, DeviceInfo, ReportPageSizes, PrinterFormMatcher, PrinterFormPolicy, PrinterContactPolicy, 印表機黑名單, 卡死, 虛擬印表機, 還原 journal, 頁面範圍, 診斷紀錄, 串流取檔, streamApiToFile, 焦點, focus, z-order, 視窗跳到後面, window-focus]
-last_updated: 2026-09-02 (**B9 根因判定＋修法：helper 少了 autorotate**〔`FPDF_RenderPage` 的 `rotate` 寫死 0、`Compute` 也不看方向，而 Chromium 送印預設 autorotate ⇒ 薦牌 11.5×25.5 落在橫向可列印區只剩約 42%，與「整份縮小＋要改橫印」逐項吻合。`DestRect` 加 `Rotate`〈不留舊多載，逼呼叫端編譯失敗〉、`ShouldRotate()` 逐字複製 Chromium `CalculatePosition()`〈兩邊嚴格不等，正方形永不轉〉、旋轉時長寬互換後才 fit。**明確否決「兩條路徑各調一套座標」**；**不得改 `dmOrientation`**；只回 0/1。順手補 `scalePct`／`rotate`／`pagePt`／`paperMm`／`destRectPhysical`／`technology` 一律記，另外兩個候選根因從此不必再跑現場。新增 `ScaleMode.FitPhysical`〈只產診斷、不送印、不夾可列印區〉與 `ScalePercent()`。dotnet 386/145/78 綠 / PrintForm 建置綠 / npm 248 綠〕。先前 2026-08-29 (**新增決策 9f：表單建了 ≠ 驅動選得到**〔現場歸納出「程式讀得到的表單 ＝ 一組固定的 ＋ 喜好設定目前選中的那一張」。根因是 `DC_PAPERNAMES`〈驅動內建＋已指派紙匣＋當前選中〉與「列印伺服器內容→表單」是兩份清單。加 `EnumForms` 分出 `not-listed`，訊息改指向紙匣指派而非重建表單；**只做診斷分類、不改寫入行為**，且紙匣數量是硬限制 ⇒ 治標。根本解法〈DEVMODE 自訂寬高〉登記為待評估。dotnet 347/145/75 綠 / PrintForm 建置綠 / npm 234 綠〕。同日先前 2026-08-29 (**「列印方式」切換鈕下架**〔B9 對照組不過：兩條路徑幾何不等價，薦牌整份縮小／位置偏／要改橫印。那顆鈕是 per-machine 持久化的 ⇒ 按一次就一直印歪且沒人知道。移除鈕與整條寫入路徑，唯一入口改為 `config.json` 的 `printViaDialog`；加 `resetPrintPathOnce()` 開機一次性歸位〈拿掉入口救不了已被切過的機器〉。helper／PrintScalePolicy／止血鍵全部保留——PA2000 走檢視器路徑根本印不出來。npm 234 綠 / ng build 綠 / electron:compile 0 err〕。同日先前 2026-08-11 (**決策 9d 補記：「自動選紙」開關原本活不過重開機**〔現場紀錄連著三行 `form-preselect-toggled {enabled:false}`＋三次 `skipped-disabled`。根因在 bootstrap 的種子覆寫是整包 assign，`printFormPreselect` 每次開機被清掉 → 改走 `config-merge.ts` 的 `mergeConfig`；教訓：止血鍵必須活得比故障久〕。同日先前 (**新增決策 9e：排障鈕不得掛在「要先產出預覽」的工具列裡**〔使用者裝完 v2.4.6 回報「工具列沒看到」。三顆復位鍵（診斷紀錄／印表機設定／自動選紙）在 `@if (previewUrl())` 之內，而它們要救的故障情境正好產不出預覽 ⇒ 獨立成頁面上方的 `.trouble-bar`。可轉移教訓：把逃生門裝在只有一切正常時才打得開的房間裡，等於沒有逃生門〕。先前 2026-08-10 (決策 9d **追加「印表機設定」按鈕**〔客戶回報**找不到 `%APPDATA%` 底下的檔案**〕：排障 ④ 做成工具列按鈕 `rundll32 printui.dll,PrintUIEntry /e /n "<預設印表機>"`——**覆寫壞掉 DEVMODE 的是 Windows 自己的 UI 不是我們**〔要修它就得先讀它，而讀就是一次接觸〕，順便完成排障 ① 的分流〔連那個視窗都開不起來 ⇒ 與本程式無關〕；同時記下**「不要把復位動作放進安裝程式」**的否決理由〔提權帳號的 `$APPDATA` 可能是別的 profile、一台多使用者只清得到一個、真正要復位的不是檔案、`print-form-restore.json` 刪掉比留著糟〕。同日先前 (新增**決策 10：關掉預覽後把焦點交還主視窗**——客訴「同時開著其他應用程式時，列印完把預覽關掉，系統畫面會自動跳到後面」。根因是**沒有人負責把焦點接回來**：Windows 關窗時焦點交給 z-order 的下一個視窗，`parent`（owner）只保證壓在上面、**不保證關掉後焦點回到 owner**，中間又隔了一個 modal 的 PrintDlgEx 再轉一次焦點。處置：`electron/window-focus.ts` 的 `returnFocusOnClose`，掛在 `print.ts` 檢視器視窗與 `main.ts` 的 `did-create-window` 兩個開窗點；**刻意只在「預覽關閉當下自己持有焦點 ＋ 主視窗未 destroy ＋ 未最小化」三者同時成立時才搶**（搶過頭會在使用者刻意切走時把畫面拉回來，比原本的 bug 更煩人）；實作是「`close` 記焦點狀態、`closed` 才動作」（前者晚了問不到、後者早了會被系統的焦點轉移蓋掉）。回歸鎖 `electron-window-focus.spec.ts` 5 條。**Windows 實機待複驗**。同日先前 (新增**決策 9d：出過一次事就永遠不碰那台驅動**——客訴 **KYOCERA PA2000 在 v2.4.5（決策 9c）之後症狀變成「按下檢視器列印鈕後整個程式卡死、選不了別台印表機也關不掉預覽，只能重啟」**。9c 是 fail-closed 的 ⇒ 那台機器上我們**早就不寫入**了，所以剩下能怪的是**接觸本身**：9c 新增的 `PTOpenProvider` / `PTConvertDevModeToPrintTicket` 是 v4 驅動的 COM 呼叫〔設定模組多半跑在 PrintIsolationHost.exe〕，而 Electron 端的 3 秒逾時是 `SIGKILL`——**把 COM client 殺在半路**，之後 PrintDlgEx 問同一個 provider 就可能永遠等不到，而它是 modal 的、owner 視窗會被 disable〔＝現場看到的卡死〕；再乘上「每次列印都問一次」。處置三件：(1) **失敗印表機黑名單** `print-form-printers.json`〔`skipped-printticket-reject`/`unavailable`/`driver-rejected`/`error` → 記 printerHash，之後在**任何驅動呼叫之前**結束；`helper-timeout`/`helper-error` 判斷不出是哪台 → 整台停用。判定＝ TS 的 `blockScope` ＋ C# 的 `PrinterContactPolicy`，兩邊都有測試；`not-found`/`mismatch`/`skipped-virtual` **刻意不記帳**〕；(2) **逾時不再 kill**〔execFile 拿掉 timeout/killSignal；配套是 helper 自己守 `--budget-ms` → `skipped-over-budget`，加 `onLate` 補還原 journal，加 `skipped-helper-busy` 不疊第二個呼叫〕；(3) **使用者按得到的開關**〔報表預覽頁「自動選紙：開/關」→ `config.json` 的 `printFormPreselect`；按回「開」同時清黑名單。原本只有 `CEREMONY_PRINTFORM_EXE` 環境變數，寺方按不到〕。可轉移教訓：**fail-closed 的預檢只保證「沒把它寫壞」，不保證「沒把它弄卡」——一個會叫醒第三方行程的檢查本身就是一次接觸**。回歸鎖 `PrinterContactPolicyTests` + `electron-print-form.spec.ts` 的 `blockScope`/`applyArgs`/四條標題。**Windows 實機待複驗**。先前 2026-08-08 (新增**決策 9c：寫入前先自己轉一次 PrintTicket，轉不過就不寫**——客訴 **KYOCERA PA2000 在 v2.4.2（決策 9a）之後仍噴 `0x80010105`**；9a 修的旗標一致性是真 bug 也真的修好了，但**不是唯一的失敗方式**〔`DevModePaperFields` 只保證「沒違反已知的不變式」，驅動吃不吃始終是猜的；v4 驅動的使用者預設本體是 PrintTicket，DEVMODE 只是要即時轉換的相容介面〕。處置：merge 之後、`SetPrinter` 之前自己呼一次 `prntvpt.dll` 的 `PTConvertDevModeToPrintTicket`〔＝列印 UI 開設定頁走的同一條轉換〕，過了才寫；判定收進平台中立的 `PrintTicketPreflight`，新增兩個 `formResult`〔`skipped-printticket-reject` / `skipped-printticket-unavailable`〕，**刻意 fail-closed**〔檢查跑不起來也不寫，理由同 9b〕，還原路徑刻意不預檢。回歸鎖 `PrintTicketPreflightTests` + `electron-print-form.spec.ts` 兩條。另新增〈**待評估：回到 WinForms PrintDialog（＝舊系統的形狀）**〉：查證舊系統 `SignupForm.cs:1764-1798` 後確認 2026-08-02 放棄程式送印的理由〔沒有「印表機內容」按鈕〕**在這個方案上不成立**——當時是三選一漏了一個〔舊系統用的是系統的 `PrintDialog`，hDevMode 非 null ⇒ 機制上不會噴〕；入場費是整份座標表再次作廢＋向量變點陣＋必須取代不能並存，**只評估未動工**。**Windows 實機待複驗**。先前 2026-08-06 (新增**決策 9b：只有「確定會變好」才動那份共用狀態**——起點是使用者的觀察「這問題在舊系統不會出現」，成立而且是結構性的〔舊系統寫的是 process-local 的 PrintDocument.DefaultPageSettings、值來自驅動給的現成物件；我們寫的是全域持久化的每使用者預設 DEVMODE、位元自己組 → 失敗代價差一個數量級，而這是 v2.3.9 改走 Chromium 檢視器後「沒有 PrintDocument 可綁」的連帶代價〕。既然代價不對稱門檻就要不對稱：判斷抽成平台中立的 `PrinterFormPolicy.Decide`，**只有 Exact + 實體印表機才寫入**——`SizeMismatch` 改成不寫〔**推翻 2026-08-04 的「仍選它」**：原本的比較漏了第三個選項，不寫 ≠ 停在 A4 而是停在使用者目前的紙且標題請他手動選，最壞是多按幾下不是印壞；且尺寸不符幾乎都代表現場表單建錯，靜默套一張已知不對的紙只會讓它更晚被發現〕、虛擬印表機從「靠 NotFound 間接擋住」改成明確 `skipped-virtual`。順帶修掉一個還原洩漏：寫 journal 的條件從 `viewerCount === 0` 改成「journal 是否已存在」〔舊條件下「第一個視窗 not-found ＋第二個視窗寫入成功」會寫進 DEVMODE 卻不留還原紀錄，那張紙就永遠留在使用者的 Word/Excel〕，連帶得到「已有 journal 就完全不呼叫 helper」〔`skipped-viewer-open`，不會換掉前一個視窗正在等按列印的紙〕。回歸鎖 `PrinterFormPolicyTests`〔核心斷言：掃過所有 FormMatch × 虛擬與否，會寫入的恰好只有一格〕。**Windows 實機待複驗**。先前 2026-08-05 (新增**決策 9a：DEVMODE 的旗標與值必須同進退**——客訴「選了印表機卻跳『您的印表機已發生未預期的設定問題 0x80010105』〔＝RPC_E_SERVERFAULT〕」的根因就在決策 9 自己：`WritePaperSize` 清了 `DM_PAPERWIDTH`/`DM_PAPERLENGTH` 旗標卻沒把欄位歸零、`WriteSnapshot` 還原時整包蓋回 `dmFields`，兩處都留下自相矛盾的 DEVMODE，v4 驅動做 DEVMODE⇄PrintTicket 轉換時丟例外。規則抽成平台中立的 `DevModePaperFields`（ForFormSelection / ForRestore / AlreadySelected）＋ merge 後的 `NormalizeUnusedPaperFields`，回歸鎖 `DevModePaperFieldsTests`；`AlreadySelected` 順帶補上「DM_PAPERSIZE 有設」的條件。元教訓：Windows-only 專案裡任何不需要 Win32 handle 的邏輯都該住在 Domain——本決策拆了「比對」卻沒拆「位元運算」，於是這段在 macOS 與 CI 上完全隱形。另把 `CEREMONY_PRINTFORM_EXE` 指向不存在路徑寫成受文件保證的現場止血開關。先前 2026-08-04 (新增**決策 9：開視窗前把驅動的紙張預選成該報表的自訂表單**——客訴「舊系統送出列印會自動找到印表機的設定，新系統不行」，根因是決策 2 把舊系統唯一會主動設定的那格〔SignupForm.cs:1770-1787 用中文表單名比對 PrinterSettings.PaperSizes〕也一起劃到界線外；注入點在 Win32 的 SetPrinter Level 9〔每使用者預設 DEVMODE ＝ PrintDlgEx 初值來源，且不需 admin〕，落點是獨立的 Ceremony.PrintForm.exe；表單名 SSoT 收進 ReportPageSizes.FormName、比對與 ±0.5mm 容差在 PrinterFormMatcher；尺寸不符仍選它但標題與診斷紀錄帶 ⚠；refcount + journal 還原副作用；helper 失敗一律不影響列印成敗。決策 2 標題與「不做什麼」的「依名稱指定驅動自訂 form」條已改寫／刪除。先前 2026-08-02 (**全面改寫**：自建列印對話框 + silent:true 整條移除，改為「開 PDF 檢視器視窗 → 使用者按工具列列印鈕 → Windows 原生 PrintDlgEx」，逐位元對齊舊系統；列印設定（印表機/份數/三軸/記住）整組刪除；大量列印取消分段改回單一合併 PDF，後端合併改串流落檔；PDF 改由主行程 streamApiToFile 取檔，不再經 renderer；順帶修掉「列印完卡在列印中」的 UI 卡死。先前版本見 git 歷史 cc3ac5d 及更早)))))))))))
+last_updated: 2026-09-02 (**決策 12：1:1 ＋ 每台校正 ＋ 自訂紙張寬高 ＋ 單一路徑**〔使用者指定「一次修改好」，S1~S5 併成一版。① **送印基準改 1:1**（`ScaleMode.ActualSize`，錨定實體紙左上角、不夾可列印區、紙比內容小也不縮）——fit 的倍率是**每台印表機可列印區的函數**，實測薦牌 92.7%／資料卡 94.3%／普桌 96.0%／文牒 96.8%，薦牌 7.3% 在 25.5cm 上＝1.9cm＝容許值的 19 倍 ⇒ 「在某一台驗收 ±0.05cm」證明不了別台也對。模擬顯示 1:1 之下黑字直接落在樣板同名欄位上 ⇒ **不是改變行為，是修正**。② **每台印表機一組校正偏移**（`PrintCalibration`，±10mm、只有位移沒有縮放、每台一組不是每報表一組）＋ 新的校正頁 endpoint `GET /reports/calibration`（**兩個十字**：一個量位移、兩個之間的距離驗縮放）。③ **表單名選不到退到自訂寬高**（`DMPAPER_USER`，決策 9f 登記的根本解法）；驗證靠對話框回來後 `GetDeviceCaps` 量到的實體紙（新欄位 `paperMatch`），`printFormNoticeForDialog` 改成 paperMatch 優先於 formResult。④ **對話框成為唯一正式路徑**，換新 key `printViaViewer`（舊 key 有 `resetPrintPathOnce` 寫下的顯式 false，會打敗新預設）、刪 `resetPrintPathOnce`、**helper 缺檔要在開窗當下自動退回檢視器**、`path` 一律寫。⚠️ 記下「對話框路徑**不能**保證自動選紙，且 `not-listed` 在它身上更容易發生」。⚠️ 併版風險：三個幾何變數同時動，靠 `rotate`／`scalePct`／`paperMatch`／`customSize`／`calMm`／`path` 六個欄位事後分得開。dotnet 434/147/78 綠 / npm 264 綠〕。同日先前 (**B9 根因判定＋修法：helper 少了 autorotate**〔`FPDF_RenderPage` 的 `rotate` 寫死 0、`Compute` 也不看方向，而 Chromium 送印預設 autorotate ⇒ 薦牌 11.5×25.5 落在橫向可列印區只剩約 42%，與「整份縮小＋要改橫印」逐項吻合。`DestRect` 加 `Rotate`〈不留舊多載，逼呼叫端編譯失敗〉、`ShouldRotate()` 逐字複製 Chromium `CalculatePosition()`〈兩邊嚴格不等，正方形永不轉〉、旋轉時長寬互換後才 fit。**明確否決「兩條路徑各調一套座標」**；**不得改 `dmOrientation`**；只回 0/1。順手補 `scalePct`／`rotate`／`pagePt`／`paperMm`／`destRectPhysical`／`technology` 一律記，另外兩個候選根因從此不必再跑現場。新增 `ScaleMode.FitPhysical`〈只產診斷、不送印、不夾可列印區〉與 `ScalePercent()`。dotnet 386/145/78 綠 / PrintForm 建置綠 / npm 248 綠〕。先前 2026-08-29 (**新增決策 9f：表單建了 ≠ 驅動選得到**〔現場歸納出「程式讀得到的表單 ＝ 一組固定的 ＋ 喜好設定目前選中的那一張」。根因是 `DC_PAPERNAMES`〈驅動內建＋已指派紙匣＋當前選中〉與「列印伺服器內容→表單」是兩份清單。加 `EnumForms` 分出 `not-listed`，訊息改指向紙匣指派而非重建表單；**只做診斷分類、不改寫入行為**，且紙匣數量是硬限制 ⇒ 治標。根本解法〈DEVMODE 自訂寬高〉登記為待評估。dotnet 347/145/75 綠 / PrintForm 建置綠 / npm 234 綠〕。同日先前 2026-08-29 (**「列印方式」切換鈕下架**〔B9 對照組不過：兩條路徑幾何不等價，薦牌整份縮小／位置偏／要改橫印。那顆鈕是 per-machine 持久化的 ⇒ 按一次就一直印歪且沒人知道。移除鈕與整條寫入路徑，唯一入口改為 `config.json` 的 `printViaDialog`；加 `resetPrintPathOnce()` 開機一次性歸位〈拿掉入口救不了已被切過的機器〉。helper／PrintScalePolicy／止血鍵全部保留——PA2000 走檢視器路徑根本印不出來。npm 234 綠 / ng build 綠 / electron:compile 0 err〕。同日先前 2026-08-11 (**決策 9d 補記：「自動選紙」開關原本活不過重開機**〔現場紀錄連著三行 `form-preselect-toggled {enabled:false}`＋三次 `skipped-disabled`。根因在 bootstrap 的種子覆寫是整包 assign，`printFormPreselect` 每次開機被清掉 → 改走 `config-merge.ts` 的 `mergeConfig`；教訓：止血鍵必須活得比故障久〕。同日先前 (**新增決策 9e：排障鈕不得掛在「要先產出預覽」的工具列裡**〔使用者裝完 v2.4.6 回報「工具列沒看到」。三顆復位鍵（診斷紀錄／印表機設定／自動選紙）在 `@if (previewUrl())` 之內，而它們要救的故障情境正好產不出預覽 ⇒ 獨立成頁面上方的 `.trouble-bar`。可轉移教訓：把逃生門裝在只有一切正常時才打得開的房間裡，等於沒有逃生門〕。先前 2026-08-10 (決策 9d **追加「印表機設定」按鈕**〔客戶回報**找不到 `%APPDATA%` 底下的檔案**〕：排障 ④ 做成工具列按鈕 `rundll32 printui.dll,PrintUIEntry /e /n "<預設印表機>"`——**覆寫壞掉 DEVMODE 的是 Windows 自己的 UI 不是我們**〔要修它就得先讀它，而讀就是一次接觸〕，順便完成排障 ① 的分流〔連那個視窗都開不起來 ⇒ 與本程式無關〕；同時記下**「不要把復位動作放進安裝程式」**的否決理由〔提權帳號的 `$APPDATA` 可能是別的 profile、一台多使用者只清得到一個、真正要復位的不是檔案、`print-form-restore.json` 刪掉比留著糟〕。同日先前 (新增**決策 10：關掉預覽後把焦點交還主視窗**——客訴「同時開著其他應用程式時，列印完把預覽關掉，系統畫面會自動跳到後面」。根因是**沒有人負責把焦點接回來**：Windows 關窗時焦點交給 z-order 的下一個視窗，`parent`（owner）只保證壓在上面、**不保證關掉後焦點回到 owner**，中間又隔了一個 modal 的 PrintDlgEx 再轉一次焦點。處置：`electron/window-focus.ts` 的 `returnFocusOnClose`，掛在 `print.ts` 檢視器視窗與 `main.ts` 的 `did-create-window` 兩個開窗點；**刻意只在「預覽關閉當下自己持有焦點 ＋ 主視窗未 destroy ＋ 未最小化」三者同時成立時才搶**（搶過頭會在使用者刻意切走時把畫面拉回來，比原本的 bug 更煩人）；實作是「`close` 記焦點狀態、`closed` 才動作」（前者晚了問不到、後者早了會被系統的焦點轉移蓋掉）。回歸鎖 `electron-window-focus.spec.ts` 5 條。**Windows 實機待複驗**。同日先前 (新增**決策 9d：出過一次事就永遠不碰那台驅動**——客訴 **KYOCERA PA2000 在 v2.4.5（決策 9c）之後症狀變成「按下檢視器列印鈕後整個程式卡死、選不了別台印表機也關不掉預覽，只能重啟」**。9c 是 fail-closed 的 ⇒ 那台機器上我們**早就不寫入**了，所以剩下能怪的是**接觸本身**：9c 新增的 `PTOpenProvider` / `PTConvertDevModeToPrintTicket` 是 v4 驅動的 COM 呼叫〔設定模組多半跑在 PrintIsolationHost.exe〕，而 Electron 端的 3 秒逾時是 `SIGKILL`——**把 COM client 殺在半路**，之後 PrintDlgEx 問同一個 provider 就可能永遠等不到，而它是 modal 的、owner 視窗會被 disable〔＝現場看到的卡死〕；再乘上「每次列印都問一次」。處置三件：(1) **失敗印表機黑名單** `print-form-printers.json`〔`skipped-printticket-reject`/`unavailable`/`driver-rejected`/`error` → 記 printerHash，之後在**任何驅動呼叫之前**結束；`helper-timeout`/`helper-error` 判斷不出是哪台 → 整台停用。判定＝ TS 的 `blockScope` ＋ C# 的 `PrinterContactPolicy`，兩邊都有測試；`not-found`/`mismatch`/`skipped-virtual` **刻意不記帳**〕；(2) **逾時不再 kill**〔execFile 拿掉 timeout/killSignal；配套是 helper 自己守 `--budget-ms` → `skipped-over-budget`，加 `onLate` 補還原 journal，加 `skipped-helper-busy` 不疊第二個呼叫〕；(3) **使用者按得到的開關**〔報表預覽頁「自動選紙：開/關」→ `config.json` 的 `printFormPreselect`；按回「開」同時清黑名單。原本只有 `CEREMONY_PRINTFORM_EXE` 環境變數，寺方按不到〕。可轉移教訓：**fail-closed 的預檢只保證「沒把它寫壞」，不保證「沒把它弄卡」——一個會叫醒第三方行程的檢查本身就是一次接觸**。回歸鎖 `PrinterContactPolicyTests` + `electron-print-form.spec.ts` 的 `blockScope`/`applyArgs`/四條標題。**Windows 實機待複驗**。先前 2026-08-08 (新增**決策 9c：寫入前先自己轉一次 PrintTicket，轉不過就不寫**——客訴 **KYOCERA PA2000 在 v2.4.2（決策 9a）之後仍噴 `0x80010105`**；9a 修的旗標一致性是真 bug 也真的修好了，但**不是唯一的失敗方式**〔`DevModePaperFields` 只保證「沒違反已知的不變式」，驅動吃不吃始終是猜的；v4 驅動的使用者預設本體是 PrintTicket，DEVMODE 只是要即時轉換的相容介面〕。處置：merge 之後、`SetPrinter` 之前自己呼一次 `prntvpt.dll` 的 `PTConvertDevModeToPrintTicket`〔＝列印 UI 開設定頁走的同一條轉換〕，過了才寫；判定收進平台中立的 `PrintTicketPreflight`，新增兩個 `formResult`〔`skipped-printticket-reject` / `skipped-printticket-unavailable`〕，**刻意 fail-closed**〔檢查跑不起來也不寫，理由同 9b〕，還原路徑刻意不預檢。回歸鎖 `PrintTicketPreflightTests` + `electron-print-form.spec.ts` 兩條。另新增〈**待評估：回到 WinForms PrintDialog（＝舊系統的形狀）**〉：查證舊系統 `SignupForm.cs:1764-1798` 後確認 2026-08-02 放棄程式送印的理由〔沒有「印表機內容」按鈕〕**在這個方案上不成立**——當時是三選一漏了一個〔舊系統用的是系統的 `PrintDialog`，hDevMode 非 null ⇒ 機制上不會噴〕；入場費是整份座標表再次作廢＋向量變點陣＋必須取代不能並存，**只評估未動工**。**Windows 實機待複驗**。先前 2026-08-06 (新增**決策 9b：只有「確定會變好」才動那份共用狀態**——起點是使用者的觀察「這問題在舊系統不會出現」，成立而且是結構性的〔舊系統寫的是 process-local 的 PrintDocument.DefaultPageSettings、值來自驅動給的現成物件；我們寫的是全域持久化的每使用者預設 DEVMODE、位元自己組 → 失敗代價差一個數量級，而這是 v2.3.9 改走 Chromium 檢視器後「沒有 PrintDocument 可綁」的連帶代價〕。既然代價不對稱門檻就要不對稱：判斷抽成平台中立的 `PrinterFormPolicy.Decide`，**只有 Exact + 實體印表機才寫入**——`SizeMismatch` 改成不寫〔**推翻 2026-08-04 的「仍選它」**：原本的比較漏了第三個選項，不寫 ≠ 停在 A4 而是停在使用者目前的紙且標題請他手動選，最壞是多按幾下不是印壞；且尺寸不符幾乎都代表現場表單建錯，靜默套一張已知不對的紙只會讓它更晚被發現〕、虛擬印表機從「靠 NotFound 間接擋住」改成明確 `skipped-virtual`。順帶修掉一個還原洩漏：寫 journal 的條件從 `viewerCount === 0` 改成「journal 是否已存在」〔舊條件下「第一個視窗 not-found ＋第二個視窗寫入成功」會寫進 DEVMODE 卻不留還原紀錄，那張紙就永遠留在使用者的 Word/Excel〕，連帶得到「已有 journal 就完全不呼叫 helper」〔`skipped-viewer-open`，不會換掉前一個視窗正在等按列印的紙〕。回歸鎖 `PrinterFormPolicyTests`〔核心斷言：掃過所有 FormMatch × 虛擬與否，會寫入的恰好只有一格〕。**Windows 實機待複驗**。先前 2026-08-05 (新增**決策 9a：DEVMODE 的旗標與值必須同進退**——客訴「選了印表機卻跳『您的印表機已發生未預期的設定問題 0x80010105』〔＝RPC_E_SERVERFAULT〕」的根因就在決策 9 自己：`WritePaperSize` 清了 `DM_PAPERWIDTH`/`DM_PAPERLENGTH` 旗標卻沒把欄位歸零、`WriteSnapshot` 還原時整包蓋回 `dmFields`，兩處都留下自相矛盾的 DEVMODE，v4 驅動做 DEVMODE⇄PrintTicket 轉換時丟例外。規則抽成平台中立的 `DevModePaperFields`（ForFormSelection / ForRestore / AlreadySelected）＋ merge 後的 `NormalizeUnusedPaperFields`，回歸鎖 `DevModePaperFieldsTests`；`AlreadySelected` 順帶補上「DM_PAPERSIZE 有設」的條件。元教訓：Windows-only 專案裡任何不需要 Win32 handle 的邏輯都該住在 Domain——本決策拆了「比對」卻沒拆「位元運算」，於是這段在 macOS 與 CI 上完全隱形。另把 `CEREMONY_PRINTFORM_EXE` 指向不存在路徑寫成受文件保證的現場止血開關。先前 2026-08-04 (新增**決策 9：開視窗前把驅動的紙張預選成該報表的自訂表單**——客訴「舊系統送出列印會自動找到印表機的設定，新系統不行」，根因是決策 2 把舊系統唯一會主動設定的那格〔SignupForm.cs:1770-1787 用中文表單名比對 PrinterSettings.PaperSizes〕也一起劃到界線外；注入點在 Win32 的 SetPrinter Level 9〔每使用者預設 DEVMODE ＝ PrintDlgEx 初值來源，且不需 admin〕，落點是獨立的 Ceremony.PrintForm.exe；表單名 SSoT 收進 ReportPageSizes.FormName、比對與 ±0.5mm 容差在 PrinterFormMatcher；尺寸不符仍選它但標題與診斷紀錄帶 ⚠；refcount + journal 還原副作用；helper 失敗一律不影響列印成敗。決策 2 標題與「不做什麼」的「依名稱指定驅動自訂 form」條已改寫／刪除。先前 2026-08-02 (**全面改寫**：自建列印對話框 + silent:true 整條移除，改為「開 PDF 檢視器視窗 → 使用者按工具列列印鈕 → Windows 原生 PrintDlgEx」，逐位元對齊舊系統；列印設定（印表機/份數/三軸/記住）整組刪除；大量列印取消分段改回單一合併 PDF，後端合併改串流落檔；PDF 改由主行程 streamApiToFile 取檔，不再經 renderer；順帶修掉「列印完卡在列印中」的 UI 卡死。先前版本見 git 歷史 cc3ac5d 及更早)))))))))))
 ---
 
 ## 背景與動機
@@ -680,6 +680,119 @@ IPC `ceremony:listPrinters` / `getPrintSettings` / `savePrintSetting` / `printPd
 >
 > **可轉移教訓**：同一個功能在兩條路徑上「行為等價」不代表「使用者感受等價」——
 > 搬路徑時要一起搬的還有**失敗時的回饋**，否則等於把功能做成薛丁格的。
+
+## 決策 12：1:1 實體錨定 ＋ 每台印表機校正 ＋ 自訂紙張寬高 ＋ 單一路徑（2026-09-02）
+
+> **一句話**：把送印基準從 `fit` 換成 **1:1**，機械誤差交給**每台印表機一組校正偏移**，
+> 紙張改用**自訂寬高**不再依賴表單 ID，並讓對話框路徑成為**唯一**的正式路徑。
+> 這是業界做精密套印（發票／支票／標籤）的標準四件套。
+
+### 為什麼（fit 的倍率是印表機的函數）
+
+`fit` 的倍率是 `min(可列印區 / 內容)`，而**可列印區是每台印表機的硬體特性**
+（不可列印邊界從 4mm 到 8mm 都有）。`Ceremony.PrintSim` 在四邊 4.2mm 的假想機上量出來：
+
+| 薦牌 | 資料卡 | 普桌 | 文牒 |
+|---|---|---|---|
+| 92.7% | 94.3% | 96.0% | 96.8% |
+
+**紙越窄縮得越多。** 薦牌 7.3% 在 25.5cm 上是 1.9cm ＝ ±0.05cm 容許值的 19 倍。
+也就是說「在某一台上驗收 ±0.05cm」在 fit 之下**證明不了在別台上也對**——
+這是「換一台印表機位置又跑掉」的結構性根因，也是 `TabletRenderer.GlobalShiftX = -0.25`、
+`DataCardRenderer.FrameShiftX = 0.8` 這些靠現場回報疊出來的補償常數的由來。
+
+**模擬驗證**：資料卡在 `--scale actual` 之下，黑字（我們畫的欄位標題）直接落在灰色樣板的
+同名標題上；`--scale fit` 之下整組往中心飄（縮小置中的特徵）。⇒ **1:1 不是改變行為，是修正**。
+
+### 四件套
+
+| # | 做什麼 | 關鍵檔案 |
+|---|---|---|
+| 1 | **1:1 錨定實體紙左上角**（`ScaleMode.ActualSize`） | `Domain/Reports/PrintScalePolicy.cs` |
+| 2 | **每台印表機一組校正偏移**（±10mm，只有位移沒有縮放） | `Domain/Reports/PrintCalibration{,Store}.cs`、`electron/print-calibration-core.ts` |
+| 3 | **表單名選不到時退到自訂寬高**（`DMPAPER_USER`） | `Domain/Reports/DevModePaperFields.cs`、`PrinterFormPolicy.DecideCustomSize` |
+| 4 | **對話框路徑成為唯一正式路徑**，檢視器降為逃生口 | `electron/config.ts` 的 `printViaViewer`、`print-form.ts` |
+
+### 1:1 的三個刻意決定
+
+- **錨點是紙的左上角，不是置中。** PDF 的頁面尺寸**就是**那張預印紙的尺寸，座標也是從紙的左上角量的
+  ⇒ 對齊角落才是恆等變換。紙與內容尺寸相同時兩者一樣；不同時（＝選錯紙）靠角的行為可預測，
+  而置中會讓偏移量隨紙張大小浮動，更難診斷。
+- **不夾進可列印區。** 落在硬體邊界內的內容本來就印不出來（gotchas「不可列印邊界會整欄吃掉
+  Left < 0.5cm 的欄位」）；夾進去只會把「被裁掉」偷偷變成「整份被縮」，而後者更難察覺。
+- **紙比內容小也不縮。** 那是**選錯紙**，要靠 `paperMm` / `paperMatch` 與當下警語講出來，
+  不是靜默 rescale 一張套印表單。
+
+### 校正層的三條界線（否則它就是 v2.3.7 的後門）
+
+1. **只有位移，沒有縮放。** 縮放由 `ActualSize` 固定成 1:1。
+2. **每台印表機一組，不是每份報表一組。** 一個常數若對所有報表一致地生效，它才屬於這一層；
+   只對單一報表生效的偏差是版面問題，要回 renderer 修。
+3. **設定一次，不是每次列印調。** 入口是排障列的「列印校正」那一格，不是列印對話框旁邊的旋鈕。
+
+校正頁本身見 [api-endpoints/get-reports-calibration.md](api-endpoints/get-reports-calibration.md)
+（**兩個十字**是那張紙最重要的設計：一個只能量位移，兩個之間的距離才驗得出縮放，
+而縮放校正值救不了——現場必須分得出是哪一種）。
+
+### 自訂寬高（決策 9f 登記的根本解法，終於做了）
+
+順序刻意：**先試表單名，選不到才給寬高**。表單那條是現行行為、已經驗過，風險最低；
+自訂寬高會改變幾何輸入（驅動可能夾到最近的內建紙），所以它是**退路**不是首選。
+`not-found` / `not-listed` / `mismatch` 三格全部走退路——「靠表單 ID」在這三種狀態下都已經走不通。
+
+⚠️ **9b 當年在 `mismatch` 選擇不寫，理由是唯一的替代動作是動全域 DEVMODE。退路不碰全域狀態，
+那個取捨不成立**，所以這裡與 9b 不矛盾。
+
+**驗證不在寫入端。** 不少驅動會靜默忽略自訂尺寸或夾到最近的內建紙，所以真正的證據是對話框回來之後
+用 `GetDeviceCaps` 量到的**實體紙**（新欄位 `paperMatch`）——那是裝置實際採用的尺寸，
+比回讀 DEVMODE 更接近事實。`printFormNoticeForDialog` 因此改成 **`paperMatch` 優先於 `formResult`**：
+退路成功時 `formResult` 仍是 `not-listed`，但紙已經對了，這時再叫使用者「自己去選紙」是錯的指示。
+
+### 翻成單一路徑（S4）
+
+- **換新 key `printViaViewer`，不沿用 `printViaDialog`。** `resetPrintPathOnce()`（v2.6.0）已經在
+  每一台升過那版的機器上寫下顯式的 `printViaDialog: false`，而顯式 false 會打敗任何新預設。
+  沿用舊 key 就得再寫一個 `printPathResetV2` 去掃它——用同一個補丁修同一個補丁。
+  換 key 讓殘值問題**結構上不存在**。`resetPrintPathOnce()` 本身已刪除（無條件寫 config 的開機副作用，
+  留著就是一顆隨時會把整個機群拉回舊路徑的鈕）。
+- 🔴 **helper 缺檔要自動退回檢視器，而且要在開窗當下決定。** wrapper 頁把 Chromium 的 🖨 藏掉了
+  （`#toolbar=0`），所以走對話框路徑而 helper 又叫不起來時，使用者手上**一顆能印的鈕都沒有**；
+  而 `CEREMONY_PRINTFORM_EXE` 指到不存在的路徑本來就是文件保證的現場止血手段。
+  等使用者按下列印才回 `helper-missing` 太晚——那時 wrapper 頁已經開了。
+- `path` 欄位改成**一律寫**（`dialog` / `viewer`）：翻預設之前「沒有這個欄位」隱含代表檢視器路徑，
+  之後 100% 會被誤讀。走逃生口時再記 `fallback`（`config` / `helper-missing`）分開兩種原因。
+- `viewerTitle` 補 `skipped-dialog-path` 一格：`DEFAULT_TITLE` 那句「請按工具列的列印鈕」
+  在對話框路徑是叫使用者去按一顆**看不到的鈕**。這個 bug 翻預設之前只有 PA2000 那一台看得到。
+- **不重新長出路徑切換的 setter。** 2026-08-29 下架那顆鈕的教訓在方向相反時同樣成立。
+- **檢視器路徑與決策 9 全套（黑名單／還原 journal／PrintTicket 預檢／`recoverPendingFormRestore`）
+  全部保留**，進入休眠。⚠️ 不要因為覆蓋率看起來沒用到就刪——PA2000 證明對話框是唯一能印的路，
+  反過來 helper 缺檔時檢視器是唯一能印的路，兩條路互為逃生口才是正確的形狀。
+
+### 對話框路徑**不能**保證自動選紙（必須記下來）
+
+它的紙張清單來源同樣是 `DC_PAPERNAMES`，而且它是純讀取（零 `SetPrinter`）
+⇒ **`not-listed` 在對話框路徑比檢視器路徑更容易發生**（檢視器那條寫過一次每使用者預設之後，
+那張表單就自己出現在清單裡，成功是自我維持的）。這正是決策 12 第 3 項（自訂寬高）必須做的理由。
+
+它真正保證的是三件比較小但更有用的事：選紙不再污染系統共用狀態、選不到時當下就在畫面上講、
+以及失敗會留在 log 裡（`scalePct` / `paperMatch` / `customSize`）。
+**改對話框讓失敗「可見」，不是讓它「不發生」。**
+
+### 這一版同時動了三個幾何變數（已知風險）
+
+使用者 2026-09-02 指定「一次修改好」。S1（旋轉）／S2（1:1＋校正）／S3（自訂紙張）本來規劃成三版，
+現在併成一版 ⇒ **對照組若不過，分不出是哪一個造成的**。緩解方式是把每一階段的判別欄位都留在紀錄裡：
+
+| 欄位 | 分辨什麼 |
+|---|---|
+| `rotate` | S1 的旋轉有沒有生效 |
+| `scalePct` | S2 的 1:1 有沒有生效（應為 100） |
+| `paperMatch` / `paperMm` | S3 的紙張到底對不對 |
+| `customSize` | 有沒有走自訂寬高退路 |
+| `calMm` | 這台有沒有校正值 |
+| `path` / `fallback` | S4 走了哪條路、為什麼 |
+
+一筆 log 就能把四件事分開判讀，這是併版的前提。
 
 > **2026-09-02：B9 的根因是 helper 少了 autorotate —— 修的是幾何，不是座標**
 >

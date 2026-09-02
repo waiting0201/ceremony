@@ -42,9 +42,17 @@ double pageWpt = PrintScalePolicy.CmToPoints(page.WidthCm);
 double pageHpt = PrintScalePolicy.CmToPoints(page.HeightCm);
 
 // ⚠️ 這一行是整支工具的重點：目標矩形來自**正式送印的那一份程式碼**。
-var dest = PrintScalePolicy.Compute(pageWpt, pageHpt, metrics, PrintScalePolicy.ScaleMode.Fit);
+// 預設是 ActualSize（1:1），與 helper 的預設一致——模擬要模擬的是**現在會印出來的東西**。
+var mode = opts.Scale switch
+{
+    "fit" => PrintScalePolicy.ScaleMode.Fit,
+    "fitphysical" => PrintScalePolicy.ScaleMode.FitPhysical,
+    "stretch" => PrintScalePolicy.ScaleMode.StretchPhysical,
+    _ => PrintScalePolicy.ScaleMode.ActualSize,
+};
+var dest = PrintScalePolicy.Compute(pageWpt, pageHpt, metrics, mode, new PrintCalibration(opts.CalDxMm, opts.CalDyMm));
 
-// --legacy 重現 2026-09-02 之前的行為（rotate 寫死 0），用來看修正前後的差別。
+// --legacy 重現 2026-09-02 之前的行為（fit ＋ rotate 寫死 0），用來看修正前後的差別。
 if (opts.Legacy) dest = Legacy.ComputeWithoutRotation(pageWpt, pageHpt, metrics);
 
 if (dest.IsEmpty) { Console.Error.WriteLine("算不出目標矩形"); return 1; }
@@ -77,8 +85,9 @@ Console.WriteLine($"印表機    : {profile.Name} —— {profile.Description}")
 Console.WriteLine($"驅動的紙  : {paperWcm}×{paperHcm}cm @ {metrics.DpiX}dpi"
                   + $"  可列印 {metrics.PrintableWidthPx}×{metrics.PrintableHeightPx}px"
                   + $"  邊界 {metrics.OffsetXPx}px（{PxToCmX(metrics.OffsetXPx) * 10:0.0}mm）");
-Console.WriteLine($"目標矩形  : {dest.X},{dest.Y} {dest.Width}×{dest.Height}px"
-                  + $"  rotate={dest.Rotate}{(opts.Legacy ? "（--legacy：重現修正前的寫死 0）" : "")}");
+Console.WriteLine($"縮放模式  : {(opts.Legacy ? "legacy（fit + rotate 寫死 0，2026-09-02 之前）" : mode.ToString())}"
+                  + (opts.CalDxMm != 0 || opts.CalDyMm != 0 ? $"　校正 {opts.CalDxMm}x{opts.CalDyMm}mm" : ""));
+Console.WriteLine($"目標矩形  : {dest.X},{dest.Y} {dest.Width}×{dest.Height}px  rotate={dest.Rotate}");
 Console.WriteLine($"縮放      : {scalePct}%   ← 正常應接近 100");
 if (templateNote is not null) Console.WriteLine($"樣板      : {templateNote}");
 Console.WriteLine($"怎麼讀    : {Composite.HowToRead(opts.Report)}");
@@ -96,5 +105,9 @@ Console.WriteLine($"輸出      : {opts.OutPath}");
 
 if (scalePct is > 0 and < 95)
     Console.WriteLine($"⚠️  縮放只有 {scalePct}% —— 套印在預印紙上時這一定對不準。先查 rotate 與「驅動的紙」兩行。");
+
+var paperMatch = ReportPageSizes.MatchPaper(page, paperWcm * 10, paperHcm * 10);
+if (paperMatch == ReportPageSizes.PaperMatch.Mismatch)
+    Console.WriteLine("⚠️  驅動的紙不是這份報表要的紙 —— 1:1 之下這會整份印在錯的位置（沒有 fit 幫忙縮進紙裡）。");
 
 return 0;

@@ -210,6 +210,15 @@ export function printerPrefsArgs(printerName: string | undefined | null): string
 const DEFAULT_TITLE = '列印預覽 — 請按工具列的列印鈕';
 
 /**
+ * 對話框路徑的預設標題。
+ *
+ * ⚠️ 這一格是必要的，不是講究：對話框路徑的預覽頁把 Chromium 工具列藏掉了
+ * （`viewer-page.ts` 的 `#toolbar=0`），所以 `DEFAULT_TITLE` 那句「請按工具列的列印鈕」
+ * 會叫使用者去按一顆**看不到的鈕**。這個 bug 在 2026-09-02 翻預設之前只有 PA2000 那一台看得到。
+ */
+const DIALOG_PATH_TITLE = '列印預覽 — 請按上方的「列印」鈕';
+
+/**
  * 檢視器視窗標題。**兩種「現場設定沒做對」的情況要讓使用者看得到**——
  * 標題列已經是既有的說明文字載體，不擋流程也不需要新 UI。
  *
@@ -252,6 +261,9 @@ export function viewerTitle(r: FormApplyResult): string {
   if (r.result === 'skipped-viewer-open' || r.result === 'skipped-helper-busy') {
     return '列印預覽 — ⚠ 另一個列印視窗開著，本次未自動選紙，請在列印對話框手動選紙';
   }
+  // 對話框路徑：自動選紙由 helper 在按下列印當下做（互斥不變式），這裡本來就沒有結果可講，
+  // 而選不到紙的警語走 printFormNoticeForDialog 推到預覽頁上。標題只負責指對按鈕。
+  if (r.result === 'skipped-dialog-path') return DIALOG_PATH_TITLE;
   return DEFAULT_TITLE;
 }
 

@@ -82,6 +82,24 @@ export class ReportsPreviewPage implements OnInit, OnDestroy {
   protected readonly printPath = signal<{ viaDialog: boolean } | null>(null);
   protected readonly aborting = signal(false);
 
+  // ───── 列印校正（S2/S5）─────
+  /**
+   * 校正面板開著沒有。
+   *
+   * 刻意做成排障列裡的一格小面板、不是獨立頁：它與「印表機設定」「自動選紙」是同一類東西
+   * （列印不正常時的現場動作），分開放只會讓現場找不到。
+   */
+  protected readonly calibrationOpen = signal(false);
+  /** 預設印表機名稱，只給畫面顯示——**不寫進任何檔案或紀錄**（見 design/security.md）。 */
+  protected readonly printerName = signal<string | null>(null);
+  private printerHash: string | null = null;
+  protected readonly calBusy = signal(false);
+  protected readonly calMessage = signal<string | null>(null);
+  protected readonly calForm = this.fb.nonNullable.group({
+    dxMm: [0],
+    dyMm: [0],
+  });
+
   protected readonly initialType = computed<SingleReportType>(() => {
     const t = this.route.snapshot.paramMap.get('type');
     const known = REPORT_TYPES.find((r) => r.value === t);
@@ -107,6 +125,64 @@ export class ReportsPreviewPage implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.releaseUrl();
+  }
+
+  /**
+   * 打開／收起校正面板。第一次打開時才去讀印表機與現有校正值——
+   * 這一頁大部分時候不會用到校正，沒必要每次進頁都戳 bridge。
+   */
+  protected async toggleCalibration(): Promise<void> {
+    const opening = !this.calibrationOpen();
+    this.calibrationOpen.set(opening);
+    if (!opening || this.printerHash) return;
+
+    this.calMessage.set(null);
+    const printer = await this.print.defaultPrinter();
+    this.printerName.set(printer?.name ?? null);
+    this.printerHash = printer?.hash ?? null;
+
+    if (!this.printerHash) {
+      this.calMessage.set('讀不到預設印表機，請先在 Windows 設定一台預設印表機');
+      return;
+    }
+    const cal = await this.print.calibration(this.printerHash);
+    if (cal) this.calForm.setValue({ dxMm: cal.dxMm, dyMm: cal.dyMm });
+  }
+
+  /** 印一張校正頁。走的是與報表**完全相同**的送印通道，否則量到的偏差沒有意義。 */
+  protected async printCalibrationSheet(): Promise<void> {
+    if (this.calBusy()) return;
+    this.calBusy.set(true);
+    this.calMessage.set(null);
+    try {
+      await this.print.printCalibrationSheet();
+    } catch (err) {
+      this.calMessage.set(toMessage(err));
+    } finally {
+      this.calBusy.set(false);
+    }
+  }
+
+  protected async saveCalibration(): Promise<void> {
+    if (this.calBusy() || !this.printerHash) return;
+    this.calBusy.set(true);
+    try {
+      const v = this.calForm.getRawValue();
+      const saved = await this.print.setCalibration(this.printerHash, v.dxMm, v.dyMm);
+      if (!saved) {
+        this.calMessage.set('校正值存不起來，請通知我們');
+        return;
+      }
+      // 回填**寫入後的實際值**：超過 ±10mm 會被夾住，畫面要讓使用者看到被夾了。
+      this.calForm.setValue({ dxMm: saved.dxMm, dyMm: saved.dyMm });
+      this.calMessage.set(
+        saved.dxMm === v.dxMm && saved.dyMm === v.dyMm
+          ? '已儲存。下一張列印就會套用。'
+          : '已儲存，但數值超過 ±10 公釐、已收到上限——差這麼多通常不是位置問題，請通知我們',
+      );
+    } finally {
+      this.calBusy.set(false);
+    }
   }
 
   private async loadCategories(): Promise<void> {

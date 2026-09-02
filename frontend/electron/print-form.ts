@@ -25,7 +25,6 @@ import { promises as fs, existsSync } from 'fs';
 import path from 'path';
 import { logPrintEvent } from './print-log';
 import { readConfig, writeConfig } from './config';
-import { mergeConfig } from './config-merge';
 import {
   FormApplyResult,
   RestoreSnapshot,
@@ -75,6 +74,20 @@ function helperPath(): string | null {
   return path.join(process.resourcesPath, 'printform', 'Ceremony.PrintForm.exe');
 }
 
+/**
+ * helper 這台機器上跑不跑得起來（Windows ＋ exe 真的在）。
+ *
+ * ⚠️ 這一格是 S4 翻預設之後的安全網：對話框路徑沒有 helper 就完全印不出來，
+ * 而 `CEREMONY_PRINTFORM_EXE` 指到不存在的路徑是**文件保證**的現場止血手段
+ * （見檔頭）。所以「要不要走對話框」必須把它算進去，而且要在**開預覽窗之前**算完——
+ * 等使用者按下列印才失敗的話，wrapper 頁已經開了、Chromium 的 🖨 也被藏掉了。
+ */
+export function helperUsable(): boolean {
+  if (process.platform !== 'win32') return false;
+  const exe = helperExePath();
+  return !!exe && existsSync(exe);
+}
+
 /** 還原 journal：與 config.json 同目錄，app 崩潰時留下來給下次啟動撿。 */
 function journalPath(): string {
   return path.join(app.getPath('appData'), 'Ceremony', 'print-form-restore.json');
@@ -83,6 +96,16 @@ function journalPath(): string {
 /** 失敗印表機黑名單：與 config.json 同目錄，刪掉即可重新啟用（現場的重置方式之一）。 */
 function memoPath(): string {
   return path.join(app.getPath('appData'), 'Ceremony', 'print-form-printers.json');
+}
+
+/**
+ * 每台印表機的列印位置校正（S2）。與 config.json 同目錄，刪掉即回到未校正狀態。
+ *
+ * ⚠️ 檔案由 **helper 讀**（它才知道使用者在對話框裡真正選了哪一台），這裡只負責
+ * 「把路徑交給它」與「校正頁寫入」。key 是印表機名稱雜湊，原始名稱不落檔。
+ */
+export function calibrationPath(): string {
+  return path.join(app.getPath('appData'), 'Ceremony', 'print-calibration.json');
 }
 
 // ───────────────────────── 對外 ─────────────────────────
@@ -98,7 +121,7 @@ export async function applyReportForm(reportType: string): Promise<FormApplyResu
     // 互斥不變式（決策 11）：新送印路徑會自己帶一份 DEVMODE 進對話框，
     // 這時**絕不能**還有人去寫每使用者預設——那會變成兩套機制互相干擾。
     // 放在最前面（連 preselectEnabled 都不看）是刻意的：這不是使用者偏好，是結構性互斥。
-    if (await dialogPathEnabled()) return { result: 'skipped-dialog-path' };
+    if (await useDialogPath()) return { result: 'skipped-dialog-path' };
 
     if (!(await preselectEnabled())) return { result: 'skipped-disabled' };
 
@@ -205,31 +228,16 @@ export async function setPrintFormEnabled(enabled: boolean): Promise<PrintFormSt
 
 // ───────────────────────── 內部 ─────────────────────────
 
-/** 決策 11 的送印路徑開著沒有。undefined = 關閉（舊路徑仍是預設，直到驗收 A 全綠）。 */
-export async function dialogPathEnabled(): Promise<boolean> {
-  return (await readConfig())?.printViaDialog === true;
-}
-
 /**
- * 一次性把「列印方式」拉回檢視器（2026-08-29）。開機時呼叫一次。
+ * 這次要走對話框路徑嗎。**預設是要**（2026-09-02 / S4 起）。
  *
- * **為什麼需要**：同一版拿掉了排障列那顆「列印方式」切換鈕，但那顆鈕寫的是 `config.json`、
- * 活過重開機——已經被切成「對話框」的機器不會因為按鈕消失就回到正確路徑，反而是入口沒了、
- * 再也切不回來。所以升版時無條件寫一次 `false`。
- *
- * **為什麼只做一次**：`printPathResetV1` 一旦寫下就不再歸位，否則我們日後為了
- * KYOCERA PA2000（走檢視器路徑完全印不出來）手動打開的那個 `true` 會在下次開機被清掉。
+ * 改名是刻意的：舊名字 `dialogPathEnabled` 讀起來像「有沒有啟用那個實驗功能」，
+ * 而現在它是正式路徑、`printViaViewer` 才是逃生口。改名讓兩個呼叫端編譯失敗、被迫重讀語意。
  */
-export async function resetPrintPathOnce(): Promise<void> {
-  const cfg = await readConfig();
-  // 沒有 config＝首次啟動，本來就沒有殘值可掃；標記留到有 config 時再寫。
-  if (!cfg || cfg.printPathResetV1 === true) return;
-
-  const was = cfg.printViaDialog === true;
-  await writeConfig(mergeConfig(cfg, { printViaDialog: false, printPathResetV1: true }));
-  // 只有「本來是開的」才值得記——那台機器先前印出來的東西幾何是錯的（B9）。
-  if (was) void logPrintEvent({ event: 'print-path-reset', printViaDialog: false });
+export async function useDialogPath(): Promise<boolean> {
+  return (await readConfig())?.printViaViewer !== true;
 }
+
 
 async function preselectEnabled(): Promise<boolean> {
   // 沒有 config（首次啟動）或沒有這個欄位（既有安裝）一律視為開啟——這是預設行為，

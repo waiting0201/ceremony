@@ -1599,4 +1599,22 @@ public sealed class RendererSmokeTests
         ShouldBePdf(new TextRenderer().Render(new TextData("A001", null, null, N(name), N(name), addr, TextTemplate.Base)));
         ShouldBePdf(new WorshipRenderer().Render(new WorshipData("A001", N(name), WorshipTemplate.Base)));
     }
+
+    /// <summary>
+    /// 列印位置校正頁：兩個十字必須在 A4 上、內容不得被擠掉。
+    /// </summary>
+    /// <remarks>
+    /// 這張紙的正確性靠「印出來拿尺量」驗，單元測試能鎖的只有「產得出來、尺寸是 A4」。
+    /// 但那已經值得——它是**生產環境現場工具**，壞掉的失敗模式是「現場照著量、填了錯的校正值」。
+    /// </remarks>
+    [Fact]
+    public void Calibration_RendersA4Sheet()
+    {
+        var pdf = new CalibrationRenderer().Render();
+
+        ShouldBePdf(pdf);
+        CalibrationRenderer.PageWidthCm.Should().Be(21.0);
+        CalibrationRenderer.PageHeightCm.Should().Be(29.7);
+        DumpIfRequested(pdf, "calibration_sheet.pdf");
+    }
 }

@@ -42,7 +42,8 @@ internal static class DialogPrinter
         bool NoForm,
         DevModeSource Source,
         PrintScalePolicy.ScaleMode Scale,
-        string? JobName);
+        string? JobName,
+        string? CalibrationPath = null);
 
     /// <summary>一行 NDJSON 的內容。呼叫端負責序列化。</summary>
     internal sealed record Line(string Event, IReadOnlyDictionary<string, object?> Fields);
@@ -108,10 +109,13 @@ internal static class DialogPrinter
                 return fields;
             }
 
-            fields["chosenPrinter"] = ReadChosenDevice(pd.hDevNames) is { } n && n != printerName ? "other" : "default";
+            // 使用者可以在對話框裡換印表機 ⇒ 校正值必須查**他真正選的那一台**，不是預設那台。
+            var chosen = ReadChosenDevice(pd.hDevNames) ?? printerName;
+            fields["chosenPrinter"] = chosen != printerName ? "other" : "default";
+            fields["printerHash"] = PrinterFormApplier.HashPrinterName(chosen);
             fields["copies"] = pd.nCopies;
 
-            return Render(pd, opt, fields);
+            return Render(pd, opt, fields, chosen);
         }
         finally
         {
@@ -262,6 +266,13 @@ internal static class DialogPrinter
         if (decision != PrinterFormPolicy.FormApplyDecision.Apply)
         {
             fields["formResult"] = PrinterFormPolicy.ToResult(decision);
+
+            // 表單名這條路走不通時的退路：直接給寬高，不需要表單 ID（決策 9f 的根本解法）。
+            // formResult 維持原值——「表單沒選到」仍然是事實，現場的 runbook 動作也還是那一個；
+            // 走沒走退路由獨立的 customSize 欄位講，兩件事不要擠進同一格。
+            if (PrinterFormPolicy.DecideCustomSize(decision) == PrinterFormPolicy.CustomSizeDecision.Apply)
+                ApplyCustomSize(pDevMode, page, fields);
+
             return;
         }
 
@@ -277,6 +288,42 @@ internal static class DialogPrinter
         fields["formKind"] = kind;
     }
 
+    /// <summary>
+    /// 退路：<c>DMPAPER_USER</c> ＋ 自訂寬高，繞開「驅動有沒有把表單列出來」這件事。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>只有這條路徑能這樣做</b>：改的是我們自己帶進對話框的 DEVMODE copy，用完即棄。
+    /// 檢視器路徑改的是每使用者預設（全域、持久化），在那裡塞自訂尺寸會外溢到 Word/Excel。
+    /// </para>
+    /// <para>
+    /// <b>寫了不代表生效</b>：不少驅動會靜默忽略自訂尺寸或夾到最近的內建紙。所以真正的驗證不在這裡，
+    /// 而在對話框回來之後用 <c>GetDeviceCaps</c> 量到的實體紙（<see cref="CheckPaper"/> 的
+    /// <c>paperMatch</c>）——那是**裝置實際採用**的尺寸，比回讀 DEVMODE 更接近事實。
+    /// </para>
+    /// </remarks>
+    private static void ApplyCustomSize(
+        IntPtr pDevMode, ReportPageSizes.PageSize page, Dictionary<string, object?> fields)
+    {
+        short w = DevModePaperFields.ToTenthsMm(page.WidthMm);
+        short h = DevModePaperFields.ToTenthsMm(page.HeightMm);
+        if (w == 0 || h == 0)
+        {
+            fields["customSize"] = "bad-size";
+            return;
+        }
+
+        // 旗標與值同進退（決策 9a 的不變式）：三個旗標都設，三個值都寫。
+        uint cur = (uint)Marshal.ReadInt32(pDevMode, NativeMethods.OffsetFields);
+        Marshal.WriteInt16(pDevMode, NativeMethods.OffsetPaperSize, DevModePaperFields.PaperKindUser);
+        Marshal.WriteInt16(pDevMode, NativeMethods.OffsetPaperWidth, w);
+        Marshal.WriteInt16(pDevMode, NativeMethods.OffsetPaperLength, h);
+        Marshal.WriteInt32(pDevMode, NativeMethods.OffsetFields,
+            unchecked((int)DevModePaperFields.ForCustomSize(cur)));
+
+        fields["customSize"] = $"{page.WidthMm:0.#}x{page.HeightMm:0.#}mm";
+    }
+
     private static bool IsVirtual(PrinterSettings settings)
     {
         var n = settings.PrinterName;
@@ -288,7 +335,8 @@ internal static class DialogPrinter
 
     // ───────────────────────── 送印 ─────────────────────────
 
-    private static Dictionary<string, object?> Render(PRINTDLG pd, Options opt, Dictionary<string, object?> fields)
+    private static Dictionary<string, object?> Render(
+        PRINTDLG pd, Options opt, Dictionary<string, object?> fields, string chosenPrinter)
     {
         var hdc = pd.hDC;
         if (hdc == IntPtr.Zero)
@@ -299,6 +347,8 @@ internal static class DialogPrinter
         }
 
         var metrics = ReadMetrics(hdc, fields);
+        var calibration = LoadCalibration(opt.CalibrationPath, chosenPrinter, fields);
+        CheckPaper(metrics, opt.ReportType, fields);
 
         PdfiumNative.InitLibrary();
         using var file = new PdfFileAccess(opt.PdfPath);
@@ -347,7 +397,7 @@ internal static class DialogPrinter
 
             foreach (var pageNo in pages)
             {
-                if (!RenderOne(hdc, doc, pageNo - 1, metrics, opt.Scale, fields))
+                if (!RenderOne(hdc, doc, pageNo - 1, metrics, opt.Scale, calibration, fields))
                 {
                     AbortDoc(hdc);
                     return fields;
@@ -373,7 +423,7 @@ internal static class DialogPrinter
 
     private static bool RenderOne(
         IntPtr hdc, IntPtr doc, int pageIndex, PrintScalePolicy.DeviceMetrics metrics,
-        PrintScalePolicy.ScaleMode scale, Dictionary<string, object?> fields)
+        PrintScalePolicy.ScaleMode scale, PrintCalibration calibration, Dictionary<string, object?> fields)
     {
         var page = PdfiumNative.LoadPage(doc, pageIndex);
         if (page == IntPtr.Zero)
@@ -387,7 +437,7 @@ internal static class DialogPrinter
         {
             double pageWpt = PdfiumNative.GetPageWidth(page);
             double pageHpt = PdfiumNative.GetPageHeight(page);
-            var dest = PrintScalePolicy.Compute(pageWpt, pageHpt, metrics, scale);
+            var dest = PrintScalePolicy.Compute(pageWpt, pageHpt, metrics, scale, calibration);
 
             if (dest.IsEmpty)
             {
@@ -431,6 +481,61 @@ internal static class DialogPrinter
         {
             PdfiumNative.ClosePage(page);
         }
+    }
+
+    /// <summary>
+    /// 查這台印表機的位置校正值。讀不到一律當成「沒有校正」——**永不讓列印因此失敗**。
+    /// </summary>
+    /// <remarks>
+    /// 查的是使用者在對話框裡**真正選中**的那一台（不是預設那台），用的雜湊與診斷紀錄同一個
+    /// （<see cref="PrinterFormApplier.HashPrinterName"/>），否則會出現「校正設了卻查不到」。
+    /// </remarks>
+    private static PrintCalibration LoadCalibration(
+        string? path, string printerName, Dictionary<string, object?> fields)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return PrintCalibration.None;
+
+        string? json = null;
+        try
+        {
+            if (File.Exists(path)) json = File.ReadAllText(path);
+        }
+        catch (IOException)
+        {
+            fields["calResult"] = "read-failed";
+            return PrintCalibration.None;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            fields["calResult"] = "read-failed";
+            return PrintCalibration.None;
+        }
+
+        var cal = PrintCalibrationStore.Lookup(json, PrinterFormApplier.HashPrinterName(printerName));
+
+        // 只在真的有校正時記——沒校正是常態，記了只是讓每一行都變長。
+        if (!cal.IsZero) fields["calMm"] = $"{cal.DxMm:0.##}x{cal.DyMm:0.##}";
+        return cal;
+    }
+
+    /// <summary>
+    /// 驅動**最後實際採用**的紙，跟這份報表要的紙對不對得上。
+    /// </summary>
+    /// <remarks>
+    /// <c>formResult</c> 說的是我們寫了什麼，這一格說的是驅動用了什麼——兩者可以不一致
+    /// （驅動靜默忽略自訂尺寸、或夾到最近的內建紙）。1:1 之下紙錯了就是整份印在錯的位置，
+    /// 沒有 fit 幫忙縮進紙裡遮掩過去，所以這一格必須看得見。
+    /// </remarks>
+    private static void CheckPaper(
+        PrintScalePolicy.DeviceMetrics m, string? reportType, Dictionary<string, object?> fields)
+    {
+        if (!ReportPageSizes.TryGet(reportType, out var page)) return;
+        if (m.DpiX <= 0 || m.DpiY <= 0) return;
+
+        double wMm = m.PhysicalWidthPx / (double)m.DpiX * 25.4;
+        double hMm = m.PhysicalHeightPx / (double)m.DpiY * 25.4;
+
+        fields["paperMatch"] = ReportPageSizes.ToResult(ReportPageSizes.MatchPaper(page, wMm, hMm));
     }
 
     /// <summary>

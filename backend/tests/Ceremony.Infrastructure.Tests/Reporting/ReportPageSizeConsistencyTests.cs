@@ -25,6 +25,7 @@ public sealed class ReportPageSizeConsistencyTests
         { "text", TextRenderer.PageWidthCm, TextRenderer.PageHeightCm },
         { "worship", WorshipRenderer.PageWidthCm, WorshipRenderer.PageHeightCm },
         { "worshipcard", WorshipCardRenderer.PageWidthCm, WorshipCardRenderer.PageHeightCm },
+        { "calibration", CalibrationRenderer.PageWidthCm, CalibrationRenderer.PageHeightCm },
     };
 
     [Theory]
@@ -37,10 +38,13 @@ public sealed class ReportPageSizeConsistencyTests
     }
 
     [Fact]
-    public void Table_covers_exactly_the_six_report_types()
+    public void Table_covers_exactly_the_known_page_types()
     {
+        // ⚠️ 六種業務報表 ＋ 一張工具紙（calibration，2026-09-02 / S2）。
+        // 校正頁不是報表，但它走**同一條送印通道**，所以一樣要有紙張尺寸與表單名——
+        // 少了就會印在驅動的預設紙上，而校正頁印在錯的紙上等於量到假的偏差。
         ReportPageSizes.All.Keys.Should().BeEquivalentTo(
-            "datacard", "receipt", "tablet", "text", "worship", "worshipcard");
+            "datacard", "receipt", "tablet", "text", "worship", "worshipcard", "calibration");
     }
 
     [Fact]

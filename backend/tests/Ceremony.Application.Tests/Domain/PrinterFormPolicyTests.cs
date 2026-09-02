@@ -92,4 +92,43 @@ public sealed class PrinterFormPolicyTests
             act.Should().NotThrow($"新增 skip 理由時必須同時給 electron 端一個看得懂的 result（{skip}）");
         }
     }
+
+    // ───────────── 自訂寬高退路（S3，只有對話框路徑可以用） ─────────────
+
+    [Theory]
+    [InlineData(PrinterFormPolicy.FormApplyDecision.SkipNotFound)]
+    [InlineData(PrinterFormPolicy.FormApplyDecision.SkipNotListed)]
+    [InlineData(PrinterFormPolicy.FormApplyDecision.SkipSizeMismatch)]
+    public void 表單名選不到的三格_全部走自訂寬高退路(PrinterFormPolicy.FormApplyDecision formDecision)
+    {
+        // 表單沒建／建了驅動列不出來／建錯尺寸——三種現場最常見的狀態，
+        // 「靠表單 ID」那條路都已經走不通。
+        PrinterFormPolicy.DecideCustomSize(formDecision)
+            .Should().Be(PrinterFormPolicy.CustomSizeDecision.Apply);
+    }
+
+    [Fact]
+    public void 表單名選到了就不走退路_先試表單是刻意的順序()
+    {
+        PrinterFormPolicy.DecideCustomSize(PrinterFormPolicy.FormApplyDecision.Apply)
+            .Should().Be(PrinterFormPolicy.CustomSizeDecision.SkipFormSelected);
+    }
+
+    [Fact]
+    public void 虛擬印表機連退路都不走()
+    {
+        PrinterFormPolicy.DecideCustomSize(PrinterFormPolicy.FormApplyDecision.SkipVirtualPrinter)
+            .Should().Be(PrinterFormPolicy.CustomSizeDecision.SkipVirtualPrinter);
+    }
+
+    [Fact]
+    public void 每個FormApplyDecision都要在DecideCustomSize有明確歸屬()
+    {
+        // 日後新增 skip 理由時，這條會逼人回來想「那一格要不要走退路」。
+        foreach (var d in Enum.GetValues<PrinterFormPolicy.FormApplyDecision>())
+        {
+            var act = () => PrinterFormPolicy.DecideCustomSize(d);
+            act.Should().NotThrow($"{d} 沒有被 DecideCustomSize 涵蓋");
+        }
+    }
 }

@@ -54,6 +54,7 @@ public static class DependencyInjection
         services.AddScoped<GenerateReceiptHandler>();
         services.AddScoped<GenerateTabletHandler>();
         services.AddScoped<GenerateTabletSampleHandler>();
+        services.AddScoped<GenerateCalibrationHandler>();
         services.AddScoped<GenerateTextHandler>();
         services.AddScoped<GenerateWorshipHandler>();
         services.AddScoped<GenerateWorshipCardHandler>();

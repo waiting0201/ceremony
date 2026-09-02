@@ -27,6 +27,58 @@
 
 /* ─── Trouble bar（列印排障；與有沒有預覽無關，永遠在） ── */
 
+// 列印校正面板（S2）：接在排障列下面，視覺上明顯是同一組東西。
+.calibration-panel {
+  flex: 0 0 auto;
+  margin-top: var(--space-sm);
+  padding: var(--space-md);
+  background: var(--c-bg-darker);
+  border: 1px solid var(--c-border-soft);
+  border-radius: 4px;
+
+  h2 {
+    margin: 0 0 var(--space-sm);
+    font-size: var(--font-size-md);
+  }
+
+  .hint {
+    margin: 0 0 var(--space-sm);
+    font-size: var(--font-size-sm);
+    color: var(--c-text-secondary);
+  }
+
+  .steps {
+    margin: 0 0 var(--space-md);
+    padding-left: 1.4em;
+    font-size: var(--font-size-sm);
+    line-height: 1.7;
+  }
+
+  .cal-form {
+    display: flex;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: var(--space-md);
+
+    label {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: var(--font-size-sm);
+    }
+
+    input {
+      width: 8rem;
+    }
+  }
+
+  .cal-message {
+    margin: var(--space-sm) 0 0;
+    font-size: var(--font-size-sm);
+    color: var(--c-text-secondary);
+  }
+}
+
 .trouble-bar {
   flex: 0 0 auto;
   display: flex;

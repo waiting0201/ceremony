@@ -133,17 +133,22 @@ internal static class SelfTest
                                   $"physical={m.PhysicalWidthPx}x{m.PhysicalHeightPx} offset={m.OffsetXPx}x{m.OffsetYPx} " +
                                   $"technology={GetDeviceCaps(pd.hDC, TECHNOLOGY)}");
 
-                        var dest = PrintScalePolicy.Compute(w, h, m, PrintScalePolicy.ScaleMode.Fit);
+                        // 正式送印用的模式（1:1）。這裡跑的是真實裝置度量，比任何 fixture 都有說服力。
+                        var dest = PrintScalePolicy.Compute(w, h, m, PrintScalePolicy.ScaleMode.ActualSize);
                         Check("PrintScalePolicy.Compute", !dest.IsEmpty,
                             $"{dest.X},{dest.Y},{dest.Width}x{dest.Height} rotate={dest.Rotate} " +
                             $"scale={PrintScalePolicy.ScalePercent(w, h, m, dest)}%");
 
                         // 只准 0 或 1：180°／270° 會把套印表單印成上下顛倒（見 ShouldRotate 的註解）。
                         Check("rotate ∈ {0,1}", dest.Rotate is 0 or 1, $"{dest.Rotate}");
-                        Check("dest 落在可列印區內",
-                            dest.X >= 0 && dest.Y >= 0
-                            && dest.X + dest.Width <= m.PrintableWidthPx
-                            && dest.Y + dest.Height <= m.PrintableHeightPx);
+
+                        // ActualSize 的定義就是 1:1 ⇒ 這一格在真實裝置上驗「換一台印表機不會變大小」。
+                        Check("ActualSize = 100%",
+                            Math.Abs(PrintScalePolicy.ScalePercent(w, h, m, dest) - 100) <= 0.5);
+
+                        // ⚠️ 刻意**不**驗「落在可列印區內」：1:1 之下內容超出可列印區是正確行為
+                        // （紙比內容小＝選錯紙，要看得見，不是靜默縮進去）。改驗錨點對到紙的左上角。
+                        Check("錨在紙的左上角", dest.X == -m.OffsetXPx && dest.Y == -m.OffsetYPx);
 
                         // ⑦ 全鏈路。lpszOutput 導向檔案 ⇒ 不需要實體印表機也能驗完 StartDoc→EndDoc。
                         var outFile = Path.Combine(Path.GetTempPath(), $"printform-selftest-{Guid.NewGuid():N}.out");

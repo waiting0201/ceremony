@@ -11,7 +11,8 @@ public sealed class QuestPdfReportRenderer(
     TabletRenderer tablet,
     TextRenderer text,
     WorshipRenderer worship,
-    WorshipCardRenderer worshipCard) : IReportRenderer
+    WorshipCardRenderer worshipCard,
+    CalibrationRenderer calibration) : IReportRenderer
 {
     public byte[] RenderDataCard(DataCardModel model, bool debugOverlay = false)
         => dataCard.Render(new DataCardData(
@@ -46,4 +47,6 @@ public sealed class QuestPdfReportRenderer(
         => worshipCard.Render(new WorshipCardData(
             model.Number, model.LivingNames, model.Template,
             model.Phone, model.Remark), debugOverlay);
+
+    public byte[] RenderCalibration() => calibration.Render();
 }

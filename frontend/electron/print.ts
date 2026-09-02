@@ -25,7 +25,8 @@ import { streamApiToFile } from './api-stream';
 import { logPrintEvent, sweepOldLogs } from './print-log';
 import {
   applyReportForm,
-  dialogPathEnabled,
+  useDialogPath,
+  helperUsable,
   noteViewerOpened,
   printFormState,
   releaseReportForm,
@@ -168,8 +169,15 @@ async function showViewerWindow(
   parent: BrowserWindow | null,
   log: { via: string; bytes: number; pageSizeHeader?: string | null; signupCount?: string | null },
 ): Promise<PrintResult> {
-  // 決策 11 的路徑自己帶 DEVMODE 進對話框 ⇒ 這裡一定要拿到 skipped-dialog-path（互斥不變式）。
-  const dialogPath = await dialogPathEnabled().catch(() => false);
+  // ⚠️ 路徑必須在**開窗當下**就決定完，而且要把「helper 在不在」算進去。
+  //
+  // 2026-09-02（S4）翻預設之後，helper 缺檔不再只是「少了自動選紙」——wrapper 頁把 Chromium
+  // 的工具列（含那顆 🖨）藏掉了，所以走對話框路徑而 helper 又叫不起來時，使用者手上會
+  // **一顆能印的鈕都沒有**。而 `CEREMONY_PRINTFORM_EXE` 指到不存在的路徑本來就是文件保證的
+  // 現場止血手段（見 print-form.ts 檔頭），不能因為翻預設就靜默失效。
+  //
+  // 等到使用者按下列印才回 `helper-missing` 是不夠的：那時 wrapper 頁已經開了。
+  const dialogPath = (await useDialogPath().catch(() => true)) && helperUsable();
   const form = await applyReportForm(reportType).catch(() => ({ result: 'helper-error' }) as const);
 
   try {
@@ -219,7 +227,10 @@ async function showViewerWindow(
       reportType,
       ...log,
       ...logFields(form),
-      ...(dialogPath ? { path: 'dialog' } : {}),
+      // ⚠️ 一律寫：翻預設之前「沒有這個欄位」隱含地代表檢視器路徑，之後 100% 會被誤讀。
+      path: dialogPath ? 'dialog' : 'viewer',
+      // 走了逃生口的話講出為什麼——「使用者設定回檢視器」與「helper 不見了」要分得開。
+      ...(dialogPath ? {} : { fallback: helperUsable() ? 'config' : 'helper-missing' }),
       result: 'opened',
     });
     return { ok: true };

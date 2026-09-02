@@ -154,7 +154,44 @@ export class PrintService {
     return r?.aborted === true;
   }
 
-  private async openInViewer(type: SingleReportType, apiPath: string): Promise<boolean> {
+  /**
+   * 列印位置校正頁（A4 直，兩個已知座標的十字）。
+   *
+   * ⚠️ 它走**與報表完全相同**的送印通道——這是刻意的，也是它有意義的前提：
+   * 校正頁若走另一條路徑，量到的偏差就不是報表會遇到的偏差。
+   */
+  async printCalibrationSheet(): Promise<boolean> {
+    return this.openInViewer('calibration', '/reports/calibration');
+  }
+
+  /** 預設印表機（名稱只給畫面顯示，雜湊才是校正檔的 key）。讀不到回 null。 */
+  async defaultPrinter(): Promise<{ name: string | null; hash: string | null } | null> {
+    return (await ceremony()?.getDefaultPrinter?.().catch(() => null)) ?? null;
+  }
+
+  /** 讀這台印表機的校正值（mm）。 */
+  async calibration(printerHash: string): Promise<{ dxMm: number; dyMm: number } | null> {
+    const r = await ceremony()
+      ?.getCalibration?.(printerHash)
+      .catch(() => null);
+    return r?.calibration ?? null;
+  }
+
+  /**
+   * 寫入校正值。正值＝內容往右／往下移；單軸夾在 ±10mm（超過代表病因不在校正層）。
+   */
+  async setCalibration(
+    printerHash: string,
+    dxMm: number,
+    dyMm: number,
+  ): Promise<{ dxMm: number; dyMm: number } | null> {
+    const r = await ceremony()
+      ?.setCalibration?.(printerHash, dxMm, dyMm)
+      .catch(() => null);
+    return r?.calibration ?? null;
+  }
+
+  private async openInViewer(type: SingleReportType | 'calibration', apiPath: string): Promise<boolean> {
     return this.report(await this.bridge().openReportInViewer(type, apiPath, this.token()));
   }
 

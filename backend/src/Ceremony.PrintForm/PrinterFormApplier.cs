@@ -493,7 +493,11 @@ internal static class PrinterFormApplier
     /// 「是不是同一台」用 hash 就答得出來，「是不是虛擬印表機」有獨立旗標。
     /// 見 docs/design/security.md。
     /// </remarks>
-    private static string HashPrinterName(string name)
+    /// <remarks>
+    /// <c>internal</c> 而非 private：對話框路徑（<c>DialogPrinter</c>）要用**同一個**雜湊去查校正檔，
+    /// 兩邊各算一份就會出現「校正設了卻查不到」這種查不出原因的失敗。
+    /// </remarks>
+    internal static string HashPrinterName(string name)
     {
         var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(name));
         return Convert.ToHexString(bytes)[..8].ToLower(CultureInfo.InvariantCulture);

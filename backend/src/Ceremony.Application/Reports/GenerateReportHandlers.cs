@@ -161,3 +161,16 @@ public sealed class GenerateWorshipCardHandler(ISignupRepository repo, IReportRe
                 $"worshipcard-{s.Year}-{s.NumberTitle}-{s.Number}.pdf");
     }
 }
+
+/// <summary>
+/// 列印位置校正頁（A4 直）。不依賴 DB，**生產環境也要能印**。
+/// </summary>
+/// <remarks>
+/// 與 <c>debugOverlay</c>（僅 Development 的樣板疊圖）不同：這張是現場工具。
+/// 1:1 送印之後剩下的偏差只有機械進紙誤差，而那只能靠「印一張、量一量、填兩個數字」處理。
+/// Blueprint: docs/blueprints/print-channel-electron.md 決策 12。
+/// </remarks>
+public sealed class GenerateCalibrationHandler(IReportRenderer renderer)
+{
+    public byte[] Handle() => renderer.RenderCalibration();
+}

@@ -4,6 +4,7 @@
 import { app, BrowserWindow, ipcMain, shell, Menu } from 'electron';
 import path from 'path';
 import fs from 'fs';
+import crypto from 'crypto';
 import { spawn } from 'child_process';
 import { readConfig, writeConfig, readDefaultConfig, CeremonyConfig } from './config';
 import { mergeConfig } from './config-merge';
@@ -19,15 +20,16 @@ import {
 } from './print';
 import { logPrintEvent, printLogPath } from './print-log';
 import {
-  dialogPathEnabled,
+  useDialogPath,
   printFormState,
   recoverPendingFormRestore,
   releaseReportForm,
-  resetPrintPathOnce,
+  calibrationPath,
   setPrintFormEnabled,
 } from './print-form';
 import { printerPrefsArgs } from './print-form-core';
 import { abortPrintDialog } from './print-dialog';
+import { lookupCalibration, upsertCalibration } from './print-calibration-core';
 import { returnFocusOnClose } from './window-focus';
 
 let mainWindow: BrowserWindow | null = null;
@@ -106,9 +108,6 @@ async function bootstrap(): Promise<void> {
   // 上次崩潰時可能還停在「某報表的紙張」——那份設定是使用者工作階段共用的（Word/Excel 也會吃到），
   // 所以開機先把它還原回去。見 docs/blueprints/print-channel-electron.md 決策 9。
   void recoverPendingFormRestore();
-  // 舊版排障列那顆「列印方式」鈕留下的殘值：按過的機器會一直走對話框路徑（幾何不等價，見 B9），
-  // 而按鈕已在同版移除 ⇒ 現場自己切不回來。開機掃一次，只掃一次。
-  await resetPrintPathOnce();
   prereqs = await detectPrereqs();
   config = await readConfig();
   // default-config.json 為「連線權威」：每次啟動以出廠種子覆寫 config 的連線（保留既有 jwtKey），
@@ -276,13 +275,56 @@ ipcMain.handle('ceremony:viewerPrint', async (e) => printFromViewer(e.sender.id)
 ipcMain.on('ceremony:viewerClose', (e) => closeViewer(e.sender.id));
 
 /**
- * 目前走的是哪一條列印路徑（檢視器／對話框）。**唯讀**。
+ * 目前走的是哪一條列印路徑。**唯讀，而且不會再有 setter。**
  *
- * 2026-08-29 起沒有對應的 setter：畫面上那顆切換鈕已移除，唯一入口是 `config.json` 的
- * `printViaDialog`（見該欄位的註解）。這支留著是因為預覽頁的「中止列印視窗」止血鍵
- * 只在對話框路徑才有意義，要靠它決定顯不顯示。
+ * 2026-09-02（S4）起對話框路徑是唯一的正式路徑，`config.json` 的 `printViaViewer` 是逃生口
+ * （見該欄位註解）。2026-08-29 下架「列印方式」切換鈕的教訓——一個還沒證明等價的路徑不可以
+ * 做成使用者按得到的持久化開關——在方向相反時同樣成立，所以這裡永遠只有 getter。
+ *
+ * 留著它是因為「中止列印視窗」止血鍵與「列印校正」都只在對話框路徑才有意義。
  */
-ipcMain.handle('ceremony:getPrintPath', async () => ({ viaDialog: await dialogPathEnabled() }));
+ipcMain.handle('ceremony:getPrintPath', async () => ({ viaDialog: await useDialogPath() }));
+
+/**
+ * 讀／寫這台印表機的列印位置校正（S2）。
+ *
+ * `dx`/`dy` 是 mm，正值＝內容往右／往下移。寫入時 key 用印表機名稱的雜湊
+ * （原始名稱一律不落檔，見 design/security.md）；雜湊由 helper 產、經診斷紀錄的
+ * `printerHash` 帶回畫面，所以這裡收到的是雜湊字串而不是印表機名。
+ */
+/**
+ * 目前預設印表機的**雜湊**（＋名稱，只給畫面顯示，不落任何檔）。
+ *
+ * 校正是每台印表機一組，而 key 必須與 helper 產的 `printerHash` 完全相同
+ * （SHA-256 前 8 碼小寫十六進位）——兩邊各算一份就會出現「校正設了卻查不到」。
+ */
+ipcMain.handle('ceremony:getDefaultPrinter', async () => {
+  const wc = mainWindow?.webContents;
+  if (!wc) return { name: null, hash: null };
+
+  const printers = await wc.getPrintersAsync().catch(() => []);
+  const name = printers.find((p) => p.isDefault)?.name ?? printers[0]?.name ?? null;
+  if (!name) return { name: null, hash: null };
+
+  return { name, hash: crypto.createHash('sha256').update(name, 'utf8').digest('hex').slice(0, 8) };
+});
+
+ipcMain.handle('ceremony:getCalibration', async (_e, printerHash: string) => {
+  const json = await fs.promises.readFile(calibrationPath(), 'utf-8').catch(() => null);
+  return { calibration: lookupCalibration(json, printerHash) };
+});
+
+ipcMain.handle(
+  'ceremony:setCalibration',
+  async (_e, printerHash: string, dxMm: number, dyMm: number) => {
+    const json = await fs.promises.readFile(calibrationPath(), 'utf-8').catch(() => null);
+    const next = upsertCalibration(json, printerHash, { dxMm, dyMm });
+    await fs.promises.mkdir(path.dirname(calibrationPath()), { recursive: true });
+    await fs.promises.writeFile(calibrationPath(), next, 'utf-8');
+    void logPrintEvent({ event: 'calibration-set', printerHash, calMm: `${dxMm}x${dyMm}` });
+    return { calibration: lookupCalibration(next, printerHash) };
+  },
+);
 
 /**
  * 止血鍵：把卡住的列印對話框（連同 helper）結束掉。
