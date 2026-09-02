@@ -536,6 +536,13 @@ internal static class DialogPrinter
         double hMm = m.PhysicalHeightPx / (double)m.DpiY * 25.4;
 
         fields["paperMatch"] = ReportPageSizes.ToResult(ReportPageSizes.MatchPaper(page, wMm, hMm));
+
+        // 這台的不可列印邊界會不會吃到內容（2026-07-17「薦牌 5 位陽上只印出 3 位」的自動化版）。
+        double marginXMm = m.OffsetXPx / (double)m.DpiX * 25.4;
+        double marginYMm = m.OffsetYPx / (double)m.DpiY * 25.4;
+        fields["marginRisk"] = ReportPageSizes.ToResult(
+            ReportPageSizes.CheckMargin(page, marginXMm, marginYMm));
+        fields["marginMm"] = $"{Math.Round(marginXMm, 1)}x{Math.Round(marginYMm, 1)}";
     }
 
     /// <summary>

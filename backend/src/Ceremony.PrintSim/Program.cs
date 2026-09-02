@@ -95,11 +95,38 @@ Console.WriteLine($"怎麼讀    : {Composite.HowToRead(opts.Report)}");
 var ink = Composite.InkBounds(pageImage);
 if (ink is { } b)
 {
-    // 墨跡在 PDF 內容座標裡的位置，換算成「紙上的公分」——與樣板量測值直接可比。
+    // 墨跡在紙上的實際落點（cm，從紙的左上角量）。旋轉時 PDF 的 x/y 會換軸。
     double sx = (double)dest.Width / (dest.Rotate == 1 ? pageImage.Height : pageImage.Width);
     double sy = (double)dest.Height / (dest.Rotate == 1 ? pageImage.Width : pageImage.Height);
-    Console.WriteLine($"內容墨跡  : PDF 內 {b.Left},{b.Top} → {b.Right},{b.Bottom} px"
-                      + $"（畫到紙上約 {PxToCmX(b.Width * sx):0.00}×{PxToCmY(b.Height * sy):0.00}cm）");
+
+    var (inkX, inkY, inkW, inkH) = dest.Rotate == 1
+        // 順時針 90°：PDF 的左上角落到紙上的右上角 ⇒ x 由 bottom 推、y 由 left 推。
+        ? (dest.X + dest.Width - b.Bottom * sx, dest.Y + b.Left * sy, b.Height * sx, b.Width * sy)
+        : (dest.X + b.Left * sx, dest.Y + b.Top * sy, b.Width * sx, b.Height * sy);
+
+    // DC 座標 → 紙面座標（紙的左上角是 0,0）。
+    double leftCm = PxToCmX(inkX + metrics.OffsetXPx);
+    double topCm = PxToCmY(inkY + metrics.OffsetYPx);
+    double rightCm = PxToCmX(metrics.PhysicalWidthPx - (inkX + inkW + metrics.OffsetXPx));
+    double bottomCm = PxToCmY(metrics.PhysicalHeightPx - (inkY + inkH + metrics.OffsetYPx));
+
+    Console.WriteLine($"墨跡尺寸  : {PxToCmX(inkW):0.00}×{PxToCmY(inkH):0.00}cm");
+    Console.WriteLine($"離紙緣    : 左 {leftCm:0.00}　上 {topCm:0.00}　右 {rightCm:0.00}　下 {bottomCm:0.00}　(cm)");
+
+    // ⚠️ 這一格是換成 1:1 之後**新出現**的風險。fit 會把內容整體往中心縮
+    //（薦牌 92.7% ⇒ 離紙緣憑空多出約 0.4cm），那是一層沒有人設計過、也沒有人知道存在的安全邊界。
+    // 1:1 把它拿掉了 ⇒ 座標表裡「離紙緣 0.5cm」這種原本安全的值，現在真的只有 0.5cm。
+    double marginCm = PxToCmX(metrics.OffsetXPx);
+    var tight = new List<string>();
+    if (leftCm < marginCm) tight.Add($"左 {leftCm:0.00}");
+    if (topCm < PxToCmY(metrics.OffsetYPx)) tight.Add($"上 {topCm:0.00}");
+    if (rightCm < marginCm) tight.Add($"右 {rightCm:0.00}");
+    if (bottomCm < PxToCmY(metrics.OffsetYPx)) tight.Add($"下 {bottomCm:0.00}");
+
+    if (tight.Count > 0)
+        Console.WriteLine($"🔴 墨跡落進不可列印邊界（{marginCm:0.00}cm）內：{string.Join("、", tight)} ⇒ 這幾邊會被裁掉");
+    else if (Math.Min(Math.Min(leftCm, rightCm), Math.Min(topCm, bottomCm)) < marginCm + 0.15)
+        Console.WriteLine($"⚠️  墨跡距不可列印邊界（{marginCm:0.00}cm）不到 1.5mm —— 換一台邊界大一點的印表機就會被裁掉");
 }
 Console.WriteLine($"輸出      : {opts.OutPath}");
 

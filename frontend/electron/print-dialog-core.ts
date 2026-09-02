@@ -94,6 +94,16 @@ export interface PrintDialogOutcome {
   paperMatch?: string;
   /** 表單名選不到時走了「自訂寬高」退路，值是實際給驅動的尺寸（例：`115x255mm`）。 */
   customSize?: string;
+  /**
+   * 這台印表機的不可列印邊界會不會吃到內容：`ok` / `tight` / `clipped`。
+   *
+   * ⚠️ `clipped` 的失敗模式是**靜默的**：PDF 完全正常、不會報錯，只有實體列印才看得出來
+   * （2026-07-17「薦牌 5 位陽上只印出 3 位」就是這個）。1:1 送印之後這個風險比 fit 時代高，
+   * 因為 fit 會把內容整體縮小置中、憑空多出約 0.9cm 的內縮。
+   */
+  marginRisk?: string;
+  /** 這台印表機的不可列印邊界（mm）。 */
+  marginMm?: string;
   /** 這台印表機的位置校正值（mm），沒校正時不出現。 */
   calMm?: string;
   /** 校正檔讀不到時的原因；讀得到就不出現。 */
@@ -170,7 +180,8 @@ export function parsePrintLine(line: string): Partial<PrintDialogOutcome> | null
 
   for (const k of ['formResult', 'formTarget', 'devmodeSource', 'range', 'dpi',
     'printablePx', 'physicalPx', 'offsetPx', 'destRect', 'destRectPhysical', 'pagePt',
-    'paperMm', 'paperMatch', 'customSize', 'calMm', 'calResult', 'printerHash', 'error'] as const) {
+    'paperMm', 'paperMatch', 'customSize', 'marginRisk', 'marginMm',
+    'calMm', 'calResult', 'printerHash', 'error'] as const) {
     if (typeof o[k] === 'string') out[k] = o[k] as string;
   }
   for (const k of ['formKind', 'pages', 'pageCount', 'copies', 'technology', 'win32', 'ms',
@@ -192,7 +203,7 @@ export function printDialogLogFields(o: PrintDialogOutcome): Record<string, unkn
   for (const k of ['formResult', 'formTarget', 'formKind', 'devmodeSource', 'pages', 'pageCount',
     'copies', 'range', 'dpi', 'printablePx', 'physicalPx', 'offsetPx', 'destRect',
     'destRectPhysical', 'pagePt', 'rotate', 'scalePct', 'paperMm', 'paperMatch',
-    'customSize', 'calMm', 'calResult', 'printerHash',
+    'customSize', 'marginRisk', 'marginMm', 'calMm', 'calResult', 'printerHash',
     'technology', 'win32', 'error', 'ms', 'jobId'] as const) {
     if (o[k] !== undefined) f[k] = o[k];
   }
@@ -284,6 +295,12 @@ export function printFormNoticeForDialog(o: PrintDialogOutcome): string | null {
   // 自訂寬高退路成功時 formResult 仍然是 not-listed／not-found，但紙其實已經對了——
   // 這時再叫使用者「自己去選紙」是錯的指示，而且會讓一個已經修好的問題看起來還在。
   if (o.paperMatch === 'exact' || o.paperMatch === 'rotated') return null;
+
+  // 邊界吃到內容是**靜默**失敗（PDF 正常、印出來少一欄），所以它比「紙選錯」更需要當下講。
+  if (o.marginRisk === 'clipped') {
+    const margin = o.marginMm ? `（這台的邊界是 ${o.marginMm}mm）` : '';
+    return `這台印表機的列印邊界會吃掉${form}最外側的內容${margin}——印出來可能會少一欄或缺字，請改用邊界較小的印表機，或通知我們調整版面`;
+  }
 
   if (o.paperMatch === 'mismatch') {
     // 1:1 送印之下紙錯了就是整份印在錯的位置，沒有 fit 幫忙縮進紙裡遮掩過去 ⇒ 講重一點。

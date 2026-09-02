@@ -63,6 +63,23 @@ dotnet run --project backend/src/Ceremony.PrintSim -- \
 `--scale fit` 之下整組往中心飄（縮小置中的特徵）。見
 `docs/blueprints/print-channel-electron.md` 決策 12。
 
+## 量「墨跡離紙緣」（`ReportPageSizes.MinInkInsetMm` 的來源）
+
+```bash
+dotnet run --project backend/src/Ceremony.PrintSim -- \
+  --pdf <樣本> --report <type> --profile ideal
+```
+
+`--profile ideal` 沒有不可列印邊界 ⇒ 輸出的「離紙緣」四個數字就是**純粹的版面設計值**。
+取最小的那個填進 `ReportPageSizes.MinInkInsetMm`，`CheckMargin` 會在送印當下拿它比對
+這台印表機的實際邊界並警告（`marginRisk`）。
+
+⚠️ **動任何 renderer 的座標常數之後要回來重量一次**——這個值會跟著變，而它守的是
+「整欄被靜默吃掉」那個失敗模式（2026-07-17 客訴真的發生過）。
+
+2026-09-02 實測：薦牌 **4.1mm**／普桌 6.2／資料卡・普桌資料卡 7.5／收據 27.3／文牒 30.2。
+典型雷射機的不可列印邊界是 4.2mm ⇒ **只有薦牌有實際風險**。
+
 ## 不隨產品出貨
 
 跨平台 `net10.0`，不進 `electron-builder` 的 `extraResources`，比照 `Ceremony.PrintProbe`。

@@ -123,4 +123,67 @@ public class PrintCalibrationTests
                 .Should().Be(ReportPageSizes.PaperMatch.Exact, $"報表 {type}");
         }
     }
+
+    // ───────────── 不可列印邊界會不會吃到內容 ─────────────
+
+    [Fact]
+    public void 邊界檢查_薦牌是六張裡唯一有實際風險的()
+    {
+        // 薦牌墨跡最靠紙緣只有 4.1mm，而典型雷射機的不可列印邊界就是 4.2mm。
+        // ⚠️ fit 時代看不到這件事：等比縮小置中憑空多出約 0.9cm 內縮。
+        var tablet = ReportPageSizes.All["tablet"];
+
+        ReportPageSizes.CheckMargin(tablet, 4.2, 4.2).Should().Be(ReportPageSizes.MarginRisk.Clipped);
+        ReportPageSizes.CheckMargin(tablet, 3.0, 3.0).Should().Be(ReportPageSizes.MarginRisk.Tight);
+        ReportPageSizes.CheckMargin(tablet, 2.0, 2.0).Should().Be(ReportPageSizes.MarginRisk.Ok);
+    }
+
+    [Theory]
+    [InlineData("text")]      // 30.2mm
+    [InlineData("receipt")]   // 27.3mm
+    [InlineData("datacard")]  // 7.5mm
+    [InlineData("worshipcard")]
+    public void 邊界檢查_其餘報表在典型邊界下都安全(string type)
+    {
+        ReportPageSizes.CheckMargin(ReportPageSizes.All[type], 4.2, 4.2)
+            .Should().Be(ReportPageSizes.MarginRisk.Ok);
+    }
+
+    [Fact]
+    public void 邊界檢查_普桌在大邊界的機器上會被吃到()
+    {
+        // 普桌 6.2mm：4.2mm 的機器沒事，6mm 的機器就危險了。這正是「換一台印表機就出事」的形狀。
+        var worship = ReportPageSizes.All["worship"];
+
+        ReportPageSizes.CheckMargin(worship, 4.2, 4.2).Should().Be(ReportPageSizes.MarginRisk.Ok);
+        ReportPageSizes.CheckMargin(worship, 5.0, 5.0).Should().Be(ReportPageSizes.MarginRisk.Tight);
+        ReportPageSizes.CheckMargin(worship, 6.5, 6.5).Should().Be(ReportPageSizes.MarginRisk.Clipped);
+    }
+
+    [Fact]
+    public void 邊界檢查_取四邊最大的那個_保守判斷()
+    {
+        var tablet = ReportPageSizes.All["tablet"];
+
+        // X 小 Y 大也算危險——內容只要有一邊被吃到就是少印東西。
+        ReportPageSizes.CheckMargin(tablet, 1.0, 4.2).Should().Be(ReportPageSizes.MarginRisk.Clipped);
+    }
+
+    [Fact]
+    public void 邊界檢查_沒量過的報表不亂猜()
+    {
+        var unmeasured = new ReportPageSizes.PageSize(10, 10, "X");
+
+        ReportPageSizes.CheckMargin(unmeasured, 50, 50).Should().Be(ReportPageSizes.MarginRisk.Ok);
+    }
+
+    [Fact]
+    public void 邊界檢查_六種報表都要有量過的內縮值()
+    {
+        // 新增報表卻忘了量，失敗模式是「現場印出來少一欄而我們完全不知道」。
+        foreach (var (type, size) in ReportPageSizes.All)
+        {
+            size.MinInkInsetMm.Should().BeLessThan(999, $"報表 {type} 的 MinInkInsetMm 沒量過");
+        }
+    }
 }

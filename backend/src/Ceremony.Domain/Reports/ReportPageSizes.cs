@@ -21,7 +21,20 @@ public static class ReportPageSizes
     /// <summary>
     /// 報表紙張尺寸與驅動表單名稱。cm 為權威值，微米為 X-Report-Page-Size 用。
     /// </summary>
-    public readonly record struct PageSize(double WidthCm, double HeightCm, string FormName)
+    /// <param name="MinInkInsetMm">
+    /// 這份報表的墨跡**最靠近紙緣**的距離（mm，實測值）。
+    /// </param>
+    /// <remarks>
+    /// <b>這一格是 2026-09-02 換成 1:1 送印之後才需要的。</b> fit 會把內容整體等比縮小並置中
+    /// （薦牌 92.7%），憑空多出約 0.9cm 的內縮——那是一層**沒有人設計過、也沒有人知道存在**的安全邊界。
+    /// 1:1 把它拿掉了，於是座標表裡真正的設計值第一次直接面對印表機的不可列印邊界。
+    ///
+    /// 量法（可重現）：<c>dotnet run --project backend/src/Ceremony.PrintSim --
+    /// --pdf &lt;樣本&gt; --report &lt;type&gt; --profile ideal</c>，看「離紙緣」四個數字取最小。
+    /// 值會隨座標改動而變 —— 動 renderer 常數時要回來重量一次。
+    /// </remarks>
+    public readonly record struct PageSize(
+        double WidthCm, double HeightCm, string FormName, double MinInkInsetMm = 999)
     {
         // 1cm = 10000µm。各報表 cm 值最多 1 位小數 → 換微米必為整數，無捨入誤差。
         public int WidthMicrons => (int)Math.Round(WidthCm * 10_000);
@@ -38,16 +51,17 @@ public static class ReportPageSizes
 
     private static readonly Dictionary<string, PageSize> Sizes = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["datacard"] = new(21.0, 14.8, "資料卡"),        // A5 橫
-        ["receipt"] = new(21.0, 29.7, "收據"),           // A4 直（雙聯，2 頁）
-        ["tablet"] = new(11.5, 25.5, "薦牌"),            // 薦牌窄長；25.5 為 2026-07-05 使用者實測值（RDLC 原 25.4）
-        ["text"] = new(36.5, 26.2, "文牒"),              // 文牒超寬
-        ["worship"] = new(21.0, 29.6, "普桌"),           // 普桌（比 A4 少 0.1cm，沿用 RDLC 值）
-        ["worshipcard"] = new(21.0, 14.8, "普桌資料卡"),  // 普桌資料卡，A5 橫（舊系統無此報表，名稱來自現場 runbook）
+        // MinInkInsetMm 為 2026-09-02 以 Ceremony.PrintSim --profile ideal 實測（見 PageSize 註解）。
+        ["datacard"] = new(21.0, 14.8, "資料卡", 7.5),   // A5 橫
+        ["receipt"] = new(21.0, 29.7, "收據", 27.3),           // A4 直（雙聯，2 頁）
+        ["tablet"] = new(11.5, 25.5, "薦牌", 4.1),            // 薦牌窄長；25.5 為 2026-07-05 使用者實測值（RDLC 原 25.4）
+        ["text"] = new(36.5, 26.2, "文牒", 30.2),              // 文牒超寬
+        ["worship"] = new(21.0, 29.6, "普桌", 6.2),           // 普桌（比 A4 少 0.1cm，沿用 RDLC 值）
+        ["worshipcard"] = new(21.0, 14.8, "普桌資料卡", 7.5),  // 普桌資料卡，A5 橫（舊系統無此報表，名稱來自現場 runbook）
         // 列印位置校正頁（2026-09-02 / S2）。**這是工具不是業務報表**，但它走同一條送印通道，
         // 所以必須有紙張尺寸與表單名。刻意用 A4：每台驅動都內建 ⇒ 自動選紙一定命中，
         // 校正頁本身不會因為選錯紙而測到假的偏差。
-        ["calibration"] = new(21.0, 29.7, "A4"),
+        ["calibration"] = new(21.0, 29.7, "A4", 12.0),
     };
 
     /// <summary>report type（datacard / receipt / …）→ 紙張尺寸。key 比對忽略大小寫。</summary>
@@ -102,6 +116,55 @@ public static class ReportPageSizes
         if (Near(paperWidthMm, page.HeightMm) && Near(paperHeightMm, page.WidthMm)) return PaperMatch.Rotated;
         return PaperMatch.Mismatch;
     }
+
+    /// <summary>這台印表機的不可列印邊界，會不會吃到這份報表的內容。</summary>
+    public enum MarginRisk
+    {
+        /// <summary>還有餘裕。</summary>
+        Ok,
+
+        /// <summary>餘裕不到 1.5mm——換一台邊界大一點的印表機就會被裁。</summary>
+        Tight,
+
+        /// <summary>已經吃進去了：這幾邊的內容**印不出來**，而且不會有任何錯誤訊息。</summary>
+        Clipped,
+    }
+
+    /// <summary>
+    /// 拿 <c>GetDeviceCaps</c> 的不可列印邊界比對這份報表的墨跡內縮。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>為什麼值得在送印當下算一次</b>：這個失敗模式在本專案發生過——2026-07-17 客訴
+    /// 「薦牌 5 位陽上只印出 3 位」，根因就是最左欄落在印表機的不可列印邊界內
+    /// （見 docs/gotchas.md）。它**不會報錯、PDF 本身完全正常**，只有實體列印才看得出來。
+    /// </para>
+    /// <para>
+    /// 2026-09-02 換成 1:1 之後這個風險上升：fit 原本會把內容整體縮小置中，
+    /// 憑空多出約 0.9cm 的內縮（薦牌）。那層保護消失了，所以要靠這一格把它變成印之前的警告。
+    /// </para>
+    /// <para>
+    /// ⚠️ 這是**保守的近似**：只比對「整份報表最靠近紙緣的那一個值」與「四邊的邊界」，
+    /// 不分辨是哪一邊。分辨得更細需要在送印當下量墨跡，代價遠高於它能多救的那一點。
+    /// </para>
+    /// </remarks>
+    public static MarginRisk CheckMargin(PageSize page, double marginXMm, double marginYMm)
+    {
+        if (page.MinInkInsetMm >= 999) return MarginRisk.Ok;   // 沒量過的報表不亂猜
+
+        double margin = Math.Max(marginXMm, marginYMm);
+        if (margin <= 0) return MarginRisk.Ok;
+
+        if (margin >= page.MinInkInsetMm) return MarginRisk.Clipped;
+        return margin >= page.MinInkInsetMm - 1.5 ? MarginRisk.Tight : MarginRisk.Ok;
+    }
+
+    public static string ToResult(MarginRisk risk) => risk switch
+    {
+        MarginRisk.Clipped => "clipped",
+        MarginRisk.Tight => "tight",
+        _ => "ok",
+    };
 
     /// <summary>寫進診斷紀錄的字串。</summary>
     public static string ToResult(PaperMatch match) => match switch
