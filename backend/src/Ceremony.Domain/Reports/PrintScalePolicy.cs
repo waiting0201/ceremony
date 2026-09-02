@@ -39,6 +39,10 @@ public static class PrintScalePolicy
         /// **等比**縮放到剛好塞進可列印區，並置中——複製 Chromium PDF 檢視器的行為。
         /// </summary>
         /// <remarks>
+        /// ⚠️ **autorotate 是這個語意的一部分，不是額外功能**（見 <see cref="ShouldRotate"/>）。
+        /// 2026-08-29 B9 對照組薦牌整份縮小、要改橫印，根因就是 helper 少了這一半：
+        /// 11.5×25.5 落在橫向可列印區上，不轉的話等比 fit 只剩 min(25.5/11.5, 11.5/25.5) ≈ 0.451。
+        ///
         /// 這是預設，也是唯一會用在正式送印上的模式。刻意**不**把倍率夾在 1.0 以下：
         /// fit 的定義就是「填滿到其中一邊頂到」，紙比內容大的時候該放大就放大，
         /// 否則就不是在複製現行行為，而是發明第三種語意。
@@ -56,6 +60,18 @@ public static class PrintScalePolicy
         /// 而那次的代價是整份座標表作廢。
         /// </remarks>
         StretchPhysical,
+
+        /// <summary>
+        /// 與 <see cref="Fit"/> 完全相同，只是 fit 的基準換成**整張實體紙**而不是可列印區。
+        /// </summary>
+        /// <remarks>
+        /// ⚠️ **這個模式目前不送印，只用來產生診斷數字。** 它存在的唯一理由是回答 B9 的候選根因 ③：
+        /// 「Chromium fit 的到底是可列印區還是整張紙？」——helper 每次列印都順手算一份丟進紀錄
+        /// （`destRectPhysical`），我們就能在辦公室用同一次現場列印分辨，不必再跑一輪。
+        ///
+        /// 刻意**不**夾進可列印區：夾了就把它要量的東西（超出可列印區的那一圈）抹掉了。
+        /// </remarks>
+        FitPhysical,
     }
 
     /// <summary>
@@ -80,10 +96,48 @@ public static class PrintScalePolicy
         int DpiY);
 
     /// <summary>要把該頁畫進去的矩形，座標系為印表機 DC（原點＝可列印區左上角）。</summary>
-    public readonly record struct DestRect(int X, int Y, int Width, int Height)
+    /// <param name="Rotate">
+    /// 把頁面**順時針**旋轉 90° 的次數，語意與 <c>FPDF_RenderPage</c> 的 <c>rotate</c> 參數相同。
+    /// **本專案只會回 0 或 1**（見 <see cref="ShouldRotate"/>）。
+    /// </param>
+    /// <remarks>
+    /// ⚠️ <c>Rotate == 1</c> 時 <see cref="Width"/>／<see cref="Height"/> 已經是**交換過**的
+    /// （＝頁面的高落在裝置 X 軸上）。PDFium 會把頁面塞滿我們給的矩形，所以送進去的長寬比若沒交換，
+    /// 出來的就是**非等比拉伸，而且不會有任何錯誤**。
+    /// </remarks>
+    public readonly record struct DestRect(int X, int Y, int Width, int Height, int Rotate)
     {
         public bool IsEmpty => Width <= 0 || Height <= 0;
     }
+
+    /// <summary>
+    /// 頁面要不要旋轉 90°——複製 Chromium 送印 PDF 時的 autorotate 規則。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 規則逐字對齊 Chromium 的 <c>CalculatePosition()</c>：
+    /// <c>(destW &gt; destH &amp;&amp; pageW &lt; pageH) || (destW &lt; destH &amp;&amp; pageW &gt; pageH)</c>。
+    /// **兩邊都用嚴格不等**，所以正方形頁面**或**正方形目標區域都永遠不轉。
+    /// ⚠️ 不要偷懶寫成 <c>(destW &gt; destH) != (pageW &gt; pageH)</c>——那在「正方形目標區域 ＋ 橫向頁面」
+    /// 這一格會多轉一次（兩者長寬相等時前者為 false、後者為 true），把內容轉成側躺。
+    /// </para>
+    /// <para>
+    /// ⚠️ **只回 0 或 1，永遠不回 2／3。** 180°／270° 需要知道預印紙的「上緣」是哪一邊，
+    /// 而我們不知道；猜錯會把薦牌印成上下顛倒，比縮小更糟。
+    /// </para>
+    /// <para>
+    /// ⚠️ **不可以改用 <c>dmOrientation</c> 來「修方向」。** 三個理由：(a) Chromium 不改它，
+    /// 改了就不是在複製它；(b) 它會連帶影響驅動的送紙／紙匣行為，不只是影像擺放；
+    /// (c) 那份 DEVMODE 使用者在列印對話框裡還會再改一次 ⇒ 幾何變成兩個人在決定。
+    /// **旋轉影像，不要旋轉紙。**
+    /// </para>
+    /// </remarks>
+    public static bool ShouldRotate(double pageWidthPt, double pageHeightPt, DeviceMetrics d) =>
+        ShouldRotate(pageWidthPt, pageHeightPt, d.PrintableWidthPx, d.PrintableHeightPx);
+
+    /// <summary>同上，但直接指定目標區域——<see cref="ScaleMode.FitPhysical"/> 的基準是整張紙不是可列印區。</summary>
+    private static bool ShouldRotate(double pageWidthPt, double pageHeightPt, int boxW, int boxH) =>
+        (boxW > boxH && pageWidthPt < pageHeightPt) || (boxW < boxH && pageWidthPt > pageHeightPt);
 
     /// <summary>
     /// 算出目標矩形。輸入不合理（尺寸或 DPI ≤ 0）時回傳空矩形，呼叫端必須當成「不要畫」。
@@ -102,26 +156,70 @@ public static class PrintScalePolicy
             if (d.PhysicalWidthPx <= 0 || d.PhysicalHeightPx <= 0) return default;
 
             // 紙的左上角在 DC 座標的負象限——這正是舊系統 PageBounds 的位置。
-            return new DestRect(-d.OffsetXPx, -d.OffsetYPx, d.PhysicalWidthPx, d.PhysicalHeightPx);
+            // 刻意不旋轉：它是二分法的探棒，多一個變數就不純了。
+            return new DestRect(-d.OffsetXPx, -d.OffsetYPx, d.PhysicalWidthPx, d.PhysicalHeightPx, 0);
+        }
+
+        if (mode == ScaleMode.FitPhysical)
+        {
+            if (d.PhysicalWidthPx <= 0 || d.PhysicalHeightPx <= 0) return default;
+            return FitInto(pageWidthPt, pageHeightPt, d, d.PhysicalWidthPx, d.PhysicalHeightPx,
+                -d.OffsetXPx, -d.OffsetYPx, clamp: false);
         }
 
         if (d.PrintableWidthPx <= 0 || d.PrintableHeightPx <= 0) return default;
 
-        // 先把 PDF 的 point 換成這台裝置的像素（X/Y 各用各的 DPI，別假設是方的）。
-        double pageWidthPx = pageWidthPt / PointsPerInch * d.DpiX;
-        double pageHeightPx = pageHeightPt / PointsPerInch * d.DpiY;
+        return FitInto(pageWidthPt, pageHeightPt, d, d.PrintableWidthPx, d.PrintableHeightPx,
+            0, 0, clamp: true);
+    }
 
-        double scale = Math.Min(d.PrintableWidthPx / pageWidthPx, d.PrintableHeightPx / pageHeightPx);
+    /// <summary>等比 fit 到 <paramref name="boxW"/>×<paramref name="boxH"/> 並置中；原點平移 (originX, originY)。</summary>
+    private static DestRect FitInto(
+        double pageWidthPt, double pageHeightPt, DeviceMetrics d,
+        int boxW, int boxH, int originX, int originY, bool clamp)
+    {
+        bool rotate = ShouldRotate(pageWidthPt, pageHeightPt, boxW, boxH);
+
+        // 旋轉之後，頁面的「高」落在裝置的 X 軸上 ⇒ 換算像素時必須跟著換軸的 DPI。
+        // 這是 DpiX ≠ DpiY 時唯一會靜默印歪的地方（點陣／標籤機常見）。
+        double srcXPt = rotate ? pageHeightPt : pageWidthPt;
+        double srcYPt = rotate ? pageWidthPt : pageHeightPt;
+
+        // 先把 PDF 的 point 換成這台裝置的像素（X/Y 各用各的 DPI，別假設是方的）。
+        double pageWidthPx = srcXPt / PointsPerInch * d.DpiX;
+        double pageHeightPx = srcYPt / PointsPerInch * d.DpiY;
+
+        double scale = Math.Min(boxW / pageWidthPx, boxH / pageHeightPx);
 
         int w = (int)Math.Round(pageWidthPx * scale);
         int h = (int)Math.Round(pageHeightPx * scale);
         if (w <= 0 || h <= 0) return default;
 
-        // 四捨五入之後可能比可列印區大 1px，夾一下免得最外圈被驅動裁掉。
-        w = Math.Min(w, d.PrintableWidthPx);
-        h = Math.Min(h, d.PrintableHeightPx);
+        if (clamp)
+        {
+            // 四捨五入之後可能比可列印區大 1px，夾一下免得最外圈被驅動裁掉。
+            w = Math.Min(w, boxW);
+            h = Math.Min(h, boxH);
+        }
 
-        return new DestRect((d.PrintableWidthPx - w) / 2, (d.PrintableHeightPx - h) / 2, w, h);
+        return new DestRect(originX + (boxW - w) / 2, originY + (boxH - h) / 2, w, h, rotate ? 1 : 0);
+    }
+
+    /// <summary>
+    /// 這次實際用了幾 % 的縮放——寫進診斷紀錄用。
+    /// </summary>
+    /// <remarks>
+    /// **這是整條路上 CP 值最高的一個診斷欄位。** 沒有它，「印歪了」在紀錄上與「印對了」長得一樣；
+    /// 有了它，選錯紙／少轉向造成的縮放會直接變成紀錄裡一個 45 或 58 的數字，不必問現場。
+    /// 回 0 代表算不出來（空矩形或不合理輸入）。
+    /// </remarks>
+    public static double ScalePercent(double pageWidthPt, double pageHeightPt, DeviceMetrics d, DestRect r)
+    {
+        if (r.IsEmpty || d.DpiX <= 0 || pageWidthPt <= 0 || pageHeightPt <= 0) return 0;
+
+        double srcXPt = r.Rotate % 2 != 0 ? pageHeightPt : pageWidthPt;
+        double srcXPx = srcXPt / PointsPerInch * d.DpiX;
+        return srcXPx <= 0 ? 0 : Math.Round(r.Width / srcXPx * 100.0, 1);
     }
 
     /// <summary>把 cm 換成 point，給 <see cref="ReportPageSizes"/> 的值直接餵進 <see cref="Compute"/>。</summary>

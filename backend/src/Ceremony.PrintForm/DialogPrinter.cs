@@ -385,8 +385,9 @@ internal static class DialogPrinter
 
         try
         {
-            var dest = PrintScalePolicy.Compute(
-                PdfiumNative.GetPageWidth(page), PdfiumNative.GetPageHeight(page), metrics, scale);
+            double pageWpt = PdfiumNative.GetPageWidth(page);
+            double pageHpt = PdfiumNative.GetPageHeight(page);
+            var dest = PrintScalePolicy.Compute(pageWpt, pageHpt, metrics, scale);
 
             if (dest.IsEmpty)
             {
@@ -397,6 +398,14 @@ internal static class DialogPrinter
 
             // 只記第一頁——同一份 PDF 的每頁尺寸相同，記 5000 行沒有意義。
             fields.TryAdd("destRect", $"{dest.X},{dest.Y},{dest.Width}x{dest.Height}");
+            fields.TryAdd("rotate", dest.Rotate);
+            fields.TryAdd("scalePct", PrintScalePolicy.ScalePercent(pageWpt, pageHpt, metrics, dest));
+            fields.TryAdd("pagePt", $"{Math.Round(pageWpt, 1)}x{Math.Round(pageHpt, 1)}");
+
+            // 另一個 fit 基準會給的答案——B9 候選根因 ③（Chromium fit 的是可列印區還是整張紙）
+            // 靠這一格分辨，不必再跑一輪現場。不送印，只記錄。
+            var alt = PrintScalePolicy.Compute(pageWpt, pageHpt, metrics, PrintScalePolicy.ScaleMode.FitPhysical);
+            if (!alt.IsEmpty) fields.TryAdd("destRectPhysical", $"{alt.X},{alt.Y},{alt.Width}x{alt.Height}");
 
             if (StartPage(hdc) <= 0)
             {
@@ -406,7 +415,7 @@ internal static class DialogPrinter
             }
 
             PdfiumNative.RenderPage(
-                hdc, page, dest.X, dest.Y, dest.Width, dest.Height, 0,
+                hdc, page, dest.X, dest.Y, dest.Width, dest.Height, dest.Rotate,
                 PdfiumNative.FPDF_ANNOT | PdfiumNative.FPDF_PRINTING);
 
             if (EndPage(hdc) <= 0)
@@ -442,15 +451,24 @@ internal static class DialogPrinter
             GetDeviceCaps(hdc, LOGPIXELSX),
             GetDeviceCaps(hdc, LOGPIXELSY));
 
-        int tech = GetDeviceCaps(hdc, TECHNOLOGY);
         fields["dpi"] = $"{m.DpiX}x{m.DpiY}";
         fields["printablePx"] = $"{m.PrintableWidthPx}x{m.PrintableHeightPx}";
         fields["physicalPx"] = $"{m.PhysicalWidthPx}x{m.PhysicalHeightPx}";
         fields["offsetPx"] = $"{m.OffsetXPx}x{m.OffsetYPx}";
 
+        // 驅動實際採用的紙張尺寸（mm）——「自動選紙到底有沒有生效」在紀錄上唯一直接的證據。
+        // formResult 說的是「我們寫了什麼」，這一格說的是「驅動最後用了什麼」，兩者可以不一致。
+        if (m.DpiX > 0 && m.DpiY > 0)
+        {
+            fields["paperMm"] = $"{Math.Round(m.PhysicalWidthPx / (double)m.DpiX * 25.4, 1)}x" +
+                                $"{Math.Round(m.PhysicalHeightPx / (double)m.DpiY * 25.4, 1)}";
+        }
+
         // 不是 DT_RASPRINTER 時 PDFium 走不到 GDI 印表機裝置驅動 ⇒ 會退化成整頁點陣圖。
         // 不擋（照樣印得出來），但要看得見。
-        if (tech != DT_RASPRINTER) fields["technology"] = tech;
+        // ⚠️ 一律記：翻預設之後必須能回答「這台是不是退化了」，而「欄位不在」與
+        // 「值是 RASPRINTER」在紀錄上長得一樣。
+        fields["technology"] = GetDeviceCaps(hdc, TECHNOLOGY);
 
         return m;
     }

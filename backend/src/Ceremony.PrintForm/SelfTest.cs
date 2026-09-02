@@ -135,7 +135,11 @@ internal static class SelfTest
 
                         var dest = PrintScalePolicy.Compute(w, h, m, PrintScalePolicy.ScaleMode.Fit);
                         Check("PrintScalePolicy.Compute", !dest.IsEmpty,
-                            $"{dest.X},{dest.Y},{dest.Width}x{dest.Height}");
+                            $"{dest.X},{dest.Y},{dest.Width}x{dest.Height} rotate={dest.Rotate} " +
+                            $"scale={PrintScalePolicy.ScalePercent(w, h, m, dest)}%");
+
+                        // 只准 0 或 1：180°／270° 會把套印表單印成上下顛倒（見 ShouldRotate 的註解）。
+                        Check("rotate ∈ {0,1}", dest.Rotate is 0 or 1, $"{dest.Rotate}");
                         Check("dest 落在可列印區內",
                             dest.X >= 0 && dest.Y >= 0
                             && dest.X + dest.Width <= m.PrintableWidthPx
@@ -154,7 +158,7 @@ internal static class SelfTest
                         if (chain)
                         {
                             PdfiumNative.RenderPage(
-                                pd.hDC, page, dest.X, dest.Y, dest.Width, dest.Height, 0,
+                                pd.hDC, page, dest.X, dest.Y, dest.Width, dest.Height, dest.Rotate,
                                 PdfiumNative.FPDF_ANNOT | PdfiumNative.FPDF_PRINTING);
                             chain = EndPage(pd.hDC) > 0 && EndDoc(pd.hDC) > 0;
                         }

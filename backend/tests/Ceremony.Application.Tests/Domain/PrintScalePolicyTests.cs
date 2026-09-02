@@ -38,6 +38,26 @@ public class PrintScalePolicyTests
         DpiX: 600,
         DpiY: 600);
 
+    /// <summary>
+    /// B9 現場那一台：紙張是「薦牌」25.5×11.5cm，但**可列印區回報成橫向**（寬 > 高）。
+    /// </summary>
+    /// <remarks>
+    /// 這組數字就是 2026-08-29「薦牌整份縮小、要改橫印」的重現條件。
+    /// 沒有 autorotate 時等比 fit 只剩 ≈42%，加上之後 ≈93%。
+    /// </remarks>
+    private static DeviceMetrics Tablet600DpiLandscape => new(
+        PrintableWidthPx: 6024 - 200,    // 25.5cm@600dpi ≈ 6024px
+        PrintableHeightPx: 2717 - 200,   // 11.5cm@600dpi ≈ 2717px
+        PhysicalWidthPx: 6024,
+        PhysicalHeightPx: 2717,
+        OffsetXPx: 100,
+        OffsetYPx: 100,
+        DpiX: 600,
+        DpiY: 600);
+
+    private static double TabletWpt => CmToPoints(11.5);
+    private static double TabletHpt => CmToPoints(25.5);
+
     // ───────────── Fit：複製 Chromium 的行為 ─────────────
 
     [Fact]
@@ -133,7 +153,7 @@ public class PrintScalePolicyTests
         var r = Compute(CmToPoints(21.0), CmToPoints(14.8), d, ScaleMode.StretchPhysical);
 
         // 舊系統 DrawImage(img, PageBounds) 的等價：紙的左上角在 DC 座標的 (-offset, -offset)
-        r.Should().Be(new DestRect(-d.OffsetXPx, -d.OffsetYPx, d.PhysicalWidthPx, d.PhysicalHeightPx));
+        r.Should().Be(new DestRect(-d.OffsetXPx, -d.OffsetYPx, d.PhysicalWidthPx, d.PhysicalHeightPx, 0));
     }
 
     [Fact]
@@ -156,6 +176,189 @@ public class PrintScalePolicyTests
 
         Compute(pageW, pageH, d, ScaleMode.Fit)
             .Should().NotBe(Compute(pageW, pageH, d, ScaleMode.StretchPhysical));
+    }
+
+    // ───────────── autorotate：B9 薦牌縮成 45% 的那一半 ─────────────
+
+    [Fact]
+    public void Fit_薦牌落在橫向裝置上_要轉一次而不是縮到四成()
+    {
+        var d = Tablet600DpiLandscape;
+
+        var r = Compute(TabletWpt, TabletHpt, d, ScaleMode.Fit);
+
+        r.Rotate.Should().Be(1, "11.5×25.5 是直的、可列印區是橫的 ⇒ Chromium 會轉");
+        PrintScalePolicy.ScalePercent(TabletWpt, TabletHpt, d, r)
+            .Should().BeGreaterThan(90, "轉了之後紙與內容方向一致，倍率該接近 1；不轉的話只剩約 42%");
+    }
+
+    [Fact]
+    public void Fit_方向一致時不轉()
+    {
+        // 同一張薦牌紙，這次可列印區是直的（＝正常機器）。
+        var d = Tablet600DpiLandscape with
+        {
+            PrintableWidthPx = 2717 - 200,
+            PrintableHeightPx = 6024 - 200,
+            PhysicalWidthPx = 2717,
+            PhysicalHeightPx = 6024,
+        };
+
+        Compute(TabletWpt, TabletHpt, d, ScaleMode.Fit).Rotate.Should().Be(0);
+    }
+
+    [Fact]
+    public void Fit_旋轉時長寬必須互換_否則就是非等比拉伸()
+    {
+        // PDFium 會把頁面塞滿我們給的矩形。長寬比沒交換就是拉伸，而且不會報錯。
+        var d = Tablet600DpiLandscape;
+        var r = Compute(TabletWpt, TabletHpt, d, ScaleMode.Fit);
+
+        ((double)r.Width / r.Height).Should().BeApproximately(TabletHpt / TabletWpt, 0.001);
+    }
+
+    [Fact]
+    public void Fit_旋轉時DPI不是方的_要用對軸的DPI()
+    {
+        // 旋轉後頁面的「高」落在裝置 X 軸 ⇒ 要用 DpiX 換算它。用錯軸會靜默印歪。
+        var d = Tablet600DpiLandscape with { DpiX = 300, PrintableWidthPx = 2912, PhysicalWidthPx = 3012 };
+
+        var r = Compute(TabletWpt, TabletHpt, d, ScaleMode.Fit);
+
+        r.Rotate.Should().Be(1);
+        // 期望：src 在 X 軸上是 25.5cm@300dpi = 3011.8px，Y 軸是 11.5cm@600dpi = 2716.5px
+        var srcX = 25.5 / 2.54 * 300;
+        var srcY = 11.5 / 2.54 * 600;
+        var scale = Math.Min(d.PrintableWidthPx / srcX, d.PrintableHeightPx / srcY);
+        r.Width.Should().BeCloseTo((int)Math.Round(srcX * scale), 2);
+        r.Height.Should().BeCloseTo((int)Math.Round(srcY * scale), 2);
+    }
+
+    [Fact]
+    public void Fit_旋轉後仍然置中且不超出可列印區()
+    {
+        var d = Tablet600DpiLandscape;
+        var r = Compute(TabletWpt, TabletHpt, d, ScaleMode.Fit);
+
+        r.X.Should().BeGreaterThanOrEqualTo(0);
+        r.Y.Should().BeGreaterThanOrEqualTo(0);
+        (r.X + r.Width).Should().BeLessThanOrEqualTo(d.PrintableWidthPx);
+        (r.Y + r.Height).Should().BeLessThanOrEqualTo(d.PrintableHeightPx);
+        (d.PrintableWidthPx - r.Width - r.X).Should().BeCloseTo(r.X, 1);
+        (d.PrintableHeightPx - r.Height - r.Y).Should().BeCloseTo(r.Y, 1);
+    }
+
+    [Fact]
+    public void Fit_旋轉後至少有一邊頂到_fit的定義不因旋轉失效()
+    {
+        var d = Tablet600DpiLandscape;
+        var r = Compute(TabletWpt, TabletHpt, d, ScaleMode.Fit);
+
+        var touches = Math.Abs(r.Width - d.PrintableWidthPx) <= 2 || Math.Abs(r.Height - d.PrintableHeightPx) <= 2;
+        touches.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Fit_六種報表在直橫方各種裝置上_都只會回0或1()
+    {
+        // 180°／270° 會把套印表單印成上下顛倒——比縮小更糟，所以永遠不得出現。
+        var devices = new[]
+        {
+            DataCard600Dpi,
+            Tablet600DpiLandscape,
+            DataCard600Dpi with { PrintableWidthPx = 3000, PrintableHeightPx = 3000 },  // 正方形
+        };
+
+        foreach (var d in devices)
+        {
+            foreach (var (type, size) in ReportPageSizes.All)
+            {
+                var r = Compute(CmToPoints(size.WidthCm), CmToPoints(size.HeightCm), d, ScaleMode.Fit);
+                r.Rotate.Should().BeOneOf(new[] { 0, 1 }, $"報表 {type}");
+            }
+        }
+    }
+
+    [Theory]
+    // 目標橫、頁面直 ⇒ 轉
+    [InlineData(1000, 500, 100.0, 200.0, true)]
+    // 目標直、頁面橫 ⇒ 轉
+    [InlineData(500, 1000, 200.0, 100.0, true)]
+    // 方向一致 ⇒ 不轉
+    [InlineData(1000, 500, 200.0, 100.0, false)]
+    [InlineData(500, 1000, 100.0, 200.0, false)]
+    // ⚠️ 正方形（任一邊）⇒ 永遠不轉。寫成 (W>H) != (w>h) 的話這兩格會錯。
+    [InlineData(500, 500, 200.0, 100.0, false)]
+    [InlineData(500, 500, 100.0, 200.0, false)]
+    [InlineData(1000, 500, 100.0, 100.0, false)]
+    [InlineData(500, 1000, 100.0, 100.0, false)]
+    public void ShouldRotate_真值表_必須與Chromium的CalculatePosition一致(
+        int printableW, int printableH, double pageWpt, double pageHpt, bool expected)
+    {
+        var d = DataCard600Dpi with { PrintableWidthPx = printableW, PrintableHeightPx = printableH };
+
+        PrintScalePolicy.ShouldRotate(pageWpt, pageHpt, d).Should().Be(expected);
+    }
+
+    [Fact]
+    public void Stretch_永遠不轉_否則二分法就不純了()
+    {
+        Compute(TabletWpt, TabletHpt, Tablet600DpiLandscape, ScaleMode.StretchPhysical)
+            .Rotate.Should().Be(0);
+    }
+
+    // ───────────── FitPhysical：只產診斷數字，不送印 ─────────────
+
+    [Fact]
+    public void FitPhysical_基準是整張紙_原點落在負象限()
+    {
+        var d = DataCard600Dpi;
+        var r = Compute(CmToPoints(21.0), CmToPoints(14.8), d, ScaleMode.FitPhysical);
+
+        r.IsEmpty.Should().BeFalse();
+        // 頂到的那一邊會貼齊紙緣 ⇒ 該軸的落點就是 -offset。
+        r.X.Should().Be(-d.OffsetXPx + (d.PhysicalWidthPx - r.Width) / 2);
+        r.Y.Should().Be(-d.OffsetYPx + (d.PhysicalHeightPx - r.Height) / 2);
+    }
+
+    [Fact]
+    public void FitPhysical_比Fit大_差的正好是不可列印的那一圈()
+    {
+        var d = DataCard600Dpi;
+        var fit = Compute(CmToPoints(21.0), CmToPoints(14.8), d, ScaleMode.Fit);
+        var phys = Compute(CmToPoints(21.0), CmToPoints(14.8), d, ScaleMode.FitPhysical);
+
+        phys.Width.Should().BeGreaterThan(fit.Width);
+        phys.Rotate.Should().Be(fit.Rotate, "只有基準不同，旋轉規則是同一套");
+    }
+
+    [Fact]
+    public void FitPhysical_刻意不夾在可列印區內_夾了就量不到要量的東西()
+    {
+        var d = DataCard600Dpi;
+        var r = Compute(CmToPoints(21.0), CmToPoints(14.8), d, ScaleMode.FitPhysical);
+
+        (r.X < 0 || r.Y < 0 || r.X + r.Width > d.PrintableWidthPx || r.Y + r.Height > d.PrintableHeightPx)
+            .Should().BeTrue();
+    }
+
+    // ───────────── ScalePercent：診斷欄位 ─────────────
+
+    [Fact]
+    public void ScalePercent_方向一致的滿版列印約等於百分之百()
+    {
+        // 紙與內容同尺寸、無不可列印邊界 ⇒ 應該正好 100%。
+        var d = new DeviceMetrics(4960, 3496, 4960, 3496, 0, 0, 600, 600);
+        var r = Compute(CmToPoints(21.0), CmToPoints(14.8), d, ScaleMode.Fit);
+
+        PrintScalePolicy.ScalePercent(CmToPoints(21.0), CmToPoints(14.8), d, r)
+            .Should().BeApproximately(100.0, 0.5);
+    }
+
+    [Fact]
+    public void ScalePercent_空矩形回零而不是除以零()
+    {
+        PrintScalePolicy.ScalePercent(0, 0, DataCard600Dpi, default).Should().Be(0);
     }
 
     // ───────────── 防呆 ─────────────

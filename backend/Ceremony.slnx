@@ -7,6 +7,7 @@
     <Project Path="src/Ceremony.Migrations/Ceremony.Migrations.csproj" />
     <Project Path="src/Ceremony.PrintForm/Ceremony.PrintForm.csproj" />
     <Project Path="src/Ceremony.PrintProbe/Ceremony.PrintProbe.csproj" />
+    <Project Path="src/Ceremony.PrintSim/Ceremony.PrintSim.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Ceremony.Api.IntegrationTests/Ceremony.Api.IntegrationTests.csproj" />

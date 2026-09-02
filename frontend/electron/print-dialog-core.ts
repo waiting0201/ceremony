@@ -66,6 +66,26 @@ export interface PrintDialogOutcome {
   physicalPx?: string;
   offsetPx?: string;
   destRect?: string;
+  /**
+   * 另一個 fit 基準（整張紙而非可列印區）會給的矩形。
+   *
+   * 不送印，只診斷：B9 的候選根因③「Chromium fit 的到底是哪一個」靠它與 `destRect` 的差值分辨，
+   * 而且是**同一次現場列印**就分得出來，不必再跑一輪。
+   */
+  destRectPhysical?: string;
+  /** 頁面原始尺寸（PDF point），用來核對「送印的是不是我們以為的那張紙」。 */
+  pagePt?: string;
+  /** 這次把頁面順時針轉了幾次 90°。只會是 0 或 1。 */
+  rotate?: number;
+  /**
+   * 實際縮放百分比。
+   *
+   * **整條路上最值得看的一個數字**：選錯紙或少轉向造成的縮放會直接變成 42 或 58，
+   * 不必問現場也查得出來。正常應該落在 100 附近（fit 到剛好的紙）。
+   */
+  scalePct?: number;
+  /** 驅動最後實際採用的紙張尺寸（mm）。`formResult` 說的是我們寫了什麼，這格說的是驅動用了什麼。 */
+  paperMm?: string;
   technology?: number;
   win32?: number;
   error?: string;
@@ -126,11 +146,12 @@ export function parsePrintLine(line: string): Partial<PrintDialogOutcome> | null
   }
 
   for (const k of ['formResult', 'formTarget', 'devmodeSource', 'range', 'dpi',
-    'printablePx', 'physicalPx', 'offsetPx', 'destRect', 'error'] as const) {
+    'printablePx', 'physicalPx', 'offsetPx', 'destRect', 'destRectPhysical', 'pagePt',
+    'paperMm', 'error'] as const) {
     if (typeof o[k] === 'string') out[k] = o[k] as string;
   }
   for (const k of ['formKind', 'pages', 'pageCount', 'copies', 'technology', 'win32', 'ms',
-    'jobId'] as const) {
+    'jobId', 'rotate', 'scalePct'] as const) {
     if (typeof o[k] === 'number') out[k] = o[k] as number;
   }
 
@@ -147,6 +168,7 @@ export function printDialogLogFields(o: PrintDialogOutcome): Record<string, unkn
   const f: Record<string, unknown> = { path: 'dialog', printResult: o.result };
   for (const k of ['formResult', 'formTarget', 'formKind', 'devmodeSource', 'pages', 'pageCount',
     'copies', 'range', 'dpi', 'printablePx', 'physicalPx', 'offsetPx', 'destRect',
+    'destRectPhysical', 'pagePt', 'rotate', 'scalePct', 'paperMm',
     'technology', 'win32', 'error', 'ms', 'jobId'] as const) {
     if (o[k] !== undefined) f[k] = o[k];
   }

@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- ⚠️ 刻意是**跨平台** net10.0（不是 net10.0-windows）：這支工具的全部價值在於
+         「不必等現場、不必有印表機，就能看到紙上會長什麼樣」，所以它必須在 macOS 開發機上跑得動。
+         它不隨產品出貨、不進 electron-builder 的 extraResources，比照 Ceremony.PrintProbe。 -->
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Ceremony.PrintSim</RootNamespace>
+    <AssemblyName>Ceremony.PrintSim</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 合成用；與 Ceremony.Infrastructure 同版本，避免同一個 repo 出現兩個 SkiaSharp。 -->
+    <PackageReference Include="SkiaSharp" Version="3.119.4" />
+    <PackageReference Include="SkiaSharp.NativeAssets.macOS" Version="3.119.4" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="3.119.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- ⚠️ 這是整支工具存在的理由：目標矩形**必須**來自正式送印用的那一份 PrintScalePolicy。
+         在這裡重寫一份「應該一樣」的幾何，模擬過了也證明不了任何事。 -->
+    <ProjectReference Include="..\Ceremony.Domain\Ceremony.Domain.csproj" />
+  </ItemGroup>
+
+</Project>
