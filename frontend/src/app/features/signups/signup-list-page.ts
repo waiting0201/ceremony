@@ -94,8 +94,19 @@ const LS_COL_WIDTHS = 'ceremony.signupList.colWidths';
  */
 const PAGE_SIZE = 200;
 
-/** 距離底部多少 px 就預先載下一批（≈10 列，避免捲到底才等）。 */
-const LOAD_MORE_THRESHOLD_PX = 260;
+/** 可視範圍上下各多預抓幾列（≈半螢幕，捲動時不會一路看到佔位列）。 */
+const PREFETCH_ROWS = 10;
+
+/**
+ * 捲動停多久才真的去補資料（ms）。
+ *
+ * 稀疏視窗下滑桿一次拖到底會掃過中間所有區段，不 debounce 就是一次拖曳打出數十個請求，
+ * 而法會期間三台共用同一台 DB。停下來才發＝只補使用者真的停在的那一段。
+ */
+const SCROLL_SETTLE_MS = 120;
+
+/** shift 範圍選取要補載超過這麼多列時，先問一次（那是好幾十趟往返）。 */
+const CONFIRM_LOAD_ROWS = 1000;
 
 /** 超過這個筆數的批次列印先跳確認，把筆數講出來（是確認不是阻擋）。 */
 const CONFIRM_PRINT_THRESHOLD = 500;
@@ -181,13 +192,14 @@ export class SignupListPage implements OnInit {
   private readonly viewportH = signal(0);
   protected readonly thumbHeight = computed(() => {
     const vh = this.viewportH();
-    const contentH = this.results().length * this.rowHeight;
+    // 真總高度（含未載入的列）⇒ thumb 長度一開始就代表整份結果，不會邊捲邊縮
+    const contentH = this.rows().length * this.rowHeight;
     if (contentH <= vh || vh === 0) return 0; // 內容未超出 → 不顯示捲軸
     return Math.max(24, (vh * vh) / contentH);
   });
   protected readonly thumbTop = computed(() => {
     const vh = this.viewportH();
-    const contentH = this.results().length * this.rowHeight;
+    const contentH = this.rows().length * this.rowHeight;
     const maxScroll = Math.max(0, contentH - vh);
     if (maxScroll <= 0) return 0;
     return (this.scrollTop() / maxScroll) * (vh - this.thumbHeight());
@@ -198,17 +210,33 @@ export class SignupListPage implements OnInit {
     flattenCategories(this.categories()),
   );
 
-  /** **已載入**的批次（累積）。續載模式下不一定是全部符合條件的列，差額看 hasMore。 */
-  protected readonly results = signal<SignupListItem[]>([]);
+  /**
+   * **稀疏視窗**（2026-09-02）：長度＝符合條件的真總數，未載入的槽是 `null`（畫面上是佔位列）。
+   *
+   * 捲軸與 `*cdkVirtualFor` 都吃這一份 ⇒ 搜尋一回來就有整份結果的高度，
+   * 滑桿一次拉得到最後一筆、右鍵「底部」也真的跳到最後一筆（見 `scrollToEdge`）。
+   * 取代 2026-08-31 的「已載入批次連續陣列」，理由見 blueprints/signup-management.md。
+   */
+  protected readonly rows = signal<readonly (SignupListItem | null)[]>([]);
   /** 符合條件的真總數（來自第一批的 COUNT）。 */
   protected readonly total = signal(0);
+  /** 已載入（非 null）的筆數；rows 的快取計數，避免每次 O(n) 掃描。 */
+  protected readonly loadedCount = signal(0);
+  /** 已載入的列。選取 / 列印 / 欄寬量測一律只認這些，佔位列不算數。 */
+  protected readonly loadedRows = computed<SignupListItem[]>(() =>
+    this.rows().filter((r): r is SignupListItem => r !== null),
+  );
   protected readonly loading = signal(false);
-  /** 續載中（捲到底觸發）。同時是防重複觸發的 in-flight 旗標。 */
+  /** 有頁在飛（捲到未載入的區段觸發）。 */
   protected readonly loadingMore = signal(false);
-  /** 還有沒載入的批次。 */
-  protected readonly hasMore = signal(false);
-  /** 下一批要取的頁碼（1-based）。 */
-  private readonly nextPage = signal(1);
+  /** 還有沒載入的列。 */
+  protected readonly hasMore = computed(() => this.loadedCount() < this.total());
+  /** 已取回的頁碼（1-based）；失敗的頁不進來 ⇒ 捲回去會再試一次。 */
+  private loadedPages = new Set<number>();
+  /** 飛行中的頁碼：同一頁不重複打。 */
+  private readonly inflightPages = new Set<number>();
+  /** 捲動 settle 的計時器（見 SCROLL_SETTLE_MS）。 */
+  private scrollSettleTimer: ReturnType<typeof setTimeout> | null = null;
   /**
    * 每次「新搜尋」遞增，續載回應回來時比對；不相符就整批丟棄。
    * 沿用 signup-edit-form 的 believerSearchToken 模式。
@@ -252,7 +280,7 @@ export class SignupListPage implements OnInit {
   protected readonly selectedCount = computed(() => this.selectedIds().size);
   protected readonly allSelected = computed(() => {
     const ids = this.selectedIds();
-    const items = this.results();
+    const items = this.loadedRows();
     return items.length > 0 && items.every((r) => ids.has(r.id));
   });
   protected readonly anySelected = computed(() => this.selectedIds().size > 0);
@@ -314,6 +342,9 @@ export class SignupListPage implements OnInit {
   protected readonly signupTypeLabel = signupTypeLabel;
 
   constructor() {
+    this.destroyRef.onDestroy(() => {
+      if (this.scrollSettleTimer != null) clearTimeout(this.scrollSettleTimer);
+    });
     effect(() => {
       try {
         localStorage.setItem(LS_COL_WIDTHS, JSON.stringify(this.columnWidths()));
@@ -331,7 +362,7 @@ export class SignupListPage implements OnInit {
     // 自繪捲軸尺寸量測：viewport 出現或結果變動時重量，並以 ResizeObserver 追蹤版面/視窗縮放
     effect((onCleanup) => {
       const vp = this.vpQuery();
-      this.results(); // 依賴：結果變動後重新量測 thumb 大小
+      this.rows(); // 依賴：結果變動後重新量測 thumb 大小
       if (!vp) return;
       const el = vp.getElementRef().nativeElement;
       const measure = () => {
@@ -397,10 +428,10 @@ export class SignupListPage implements OnInit {
       return;
     }
 
-    this.results.set(this.state.results().slice());
+    this.rows.set(this.state.rows().slice());
     this.total.set(this.state.total());
-    this.nextPage.set(this.state.nextPage());
-    this.hasMore.set(this.state.hasMore());
+    this.loadedCount.set(this.state.loadedCount());
+    this.loadedPages = new Set(this.state.loadedPages());
     this.hasSearched.set(this.state.hasSearched());
     this.selectedIds.set(new Set(this.state.selectedIds()));
   }
@@ -408,12 +439,12 @@ export class SignupListPage implements OnInit {
   private saveToState(): void {
     this.state.form.set(this.form.getRawValue() as SignupSearchFormSnapshot);
     this.state.searchedBeforeAll.set(this.searchedBeforeAll);
-    this.state.results.set(this.results());
+    this.state.rows.set(this.rows());
     this.state.total.set(this.total());
-    // 已載入的批次與「還有沒有下一批」一起存：從 edit / logs 頁回來時不只看得到原本捲到的位置，
-    // 還能繼續往下載，不會被迫從第一批重來
-    this.state.nextPage.set(this.nextPage());
-    this.state.hasMore.set(this.hasMore());
+    // 稀疏視窗連同「已經取回哪幾頁」一起存：從 edit / logs 頁回來時已載入的段落還在，
+    // 也不會為了同一段再打一次 API
+    this.state.loadedCount.set(this.loadedCount());
+    this.state.loadedPages.set(new Set(this.loadedPages));
     this.state.hasSearched.set(this.hasSearched());
     this.state.selectedIds.set(this.selectedIds());
   }
@@ -470,8 +501,7 @@ export class SignupListPage implements OnInit {
       return;
     }
     // 進全部模式前根本沒搜尋過 → 回到「請設定搜尋條件後點搜尋」的空狀態，不憑空跑一次無年份/法會/類型的查詢
-    this.results.set([]);
-    this.total.set(0);
+    this.resetWindow(0);
     this.hasSearched.set(false);
     this.clearSelection();
     this.saveToState();
@@ -496,10 +526,27 @@ export class SignupListPage implements OnInit {
     this.scrollTop.set(el.scrollTop);
     this.viewportH.set(el.clientHeight);
 
-    // 續載偵測掛在既有的 scroll handler 上，不另外加 listener——否則會與自繪捲軸的量測搶事件
-    if (el.scrollHeight - el.scrollTop - el.clientHeight < LOAD_MORE_THRESHOLD_PX) {
-      void this.loadMore();
-    }
+    // 補資料掛在既有的 scroll handler 上，不另外加 listener——否則會與自繪捲軸的量測搶事件。
+    // 稀疏視窗下「要載哪一段」由捲動位置決定（不再是只能往後接一批）。
+    this.scheduleRangeLoad();
+  }
+
+  /** 捲動停下來才去補資料（見 SCROLL_SETTLE_MS）。 */
+  private scheduleRangeLoad(): void {
+    if (this.scrollSettleTimer != null) clearTimeout(this.scrollSettleTimer);
+    this.scrollSettleTimer = setTimeout(() => {
+      this.scrollSettleTimer = null;
+      this.loadVisibleRange();
+    }, SCROLL_SETTLE_MS);
+  }
+
+  /** 補上目前可視範圍（前後各多抓 PREFETCH_ROWS 列）所需的頁。 */
+  private loadVisibleRange(): void {
+    if (!this.vp) return;
+    const el = this.vp.getElementRef().nativeElement;
+    const first = Math.floor(el.scrollTop / this.rowHeight);
+    const last = Math.ceil((el.scrollTop + el.clientHeight) / this.rowHeight);
+    this.ensureRowRange(first - PREFETCH_ROWS, last + PREFETCH_ROWS);
   }
 
   /** 編號欄 ▲▼：對目標 control 做 ±1（下限 1），對齊舊系統 NumericUpDown。 */
@@ -580,7 +627,8 @@ export class SignupListPage implements OnInit {
 
   private maxScrollOffset(): number {
     if (!this.vp) return 0;
-    const total = this.results().length * this.rowHeight;
+    // 用 rows()（含未載入的佔位列）而非已載入筆數：這正是「底部＝最後一筆」成立的地方
+    const total = this.rows().length * this.rowHeight;
     return Math.max(0, total - this.vp.getViewportSize());
   }
 
@@ -654,11 +702,9 @@ export class SignupListPage implements OnInit {
     try {
       const resp = await this.api.search({ ...this.buildQuery(), page: 1, pageSize: PAGE_SIZE });
       if (token !== this.searchToken) return;
-      const total = resp.total ?? resp.items.length;
-      this.results.set(resp.items);
-      this.total.set(total);
-      this.nextPage.set(2);
-      this.hasMore.set(resp.items.length < total);
+      // 真總數決定稀疏視窗的長度（＝捲軸能拉到的距離）；第一頁寫進最前面那 PAGE_SIZE 個槽
+      this.resetWindow(resp.total ?? resp.items.length);
+      this.writePage(1, resp.items);
       this.autoFitColumns(resp.items, 'fresh');
       this.selectedIds.set(new Set());
       this.selectAllMatching.set(false);
@@ -672,47 +718,95 @@ export class SignupListPage implements OnInit {
   }
 
   /**
-   * 捲到底時接下一批（累積進 results，不取代）。
+   * 依真總數重建稀疏視窗（全部 null）並清掉分頁記帳。
+   *
+   * 一併把 viewport 捲回頂端：新搜尋的第 0 列與舊結果的第 0 列無關，
+   * 留在原本的 offset 會直接落在一段還沒載入的區間裡。
+   */
+  private resetWindow(total: number): void {
+    this.loadedPages = new Set();
+    this.inflightPages.clear();
+    this.loadingMore.set(false);
+    this.total.set(Math.max(0, total));
+    this.loadedCount.set(0);
+    this.rows.set(new Array<SignupListItem | null>(Math.max(0, total)).fill(null));
+    this.vp?.scrollToOffset(0);
+  }
+
+  /**
+   * 把一頁寫進稀疏視窗對應的槽位（第 p 頁 ⇒ 索引 (p-1)*PAGE_SIZE 起）。
+   *
+   * 不做跨頁去重：`trackBy` 已改為索引（見 `trackRow`），別台同時新增造成的 OFFSET 位移
+   * 最多讓某一列在兩段各出現一次，不會再像 id trackBy 那樣直接把列表炸掉。
+   */
+  private writePage(page: number, items: SignupListItem[]): void {
+    this.loadedPages.add(page);
+    const start = (page - 1) * PAGE_SIZE;
+    const next = this.rows().slice();
+    // 別台同時新增會讓最後一頁比 COUNT 當下的預期長；把槽補出來而不是把資料丟掉
+    while (next.length < start + items.length) next.push(null);
+    let added = 0;
+    for (let i = 0; i < items.length; i++) {
+      if (next[start + i] === null) added++;
+      next[start + i] = items[i];
+    }
+    this.rows.set(next);
+    this.loadedCount.update((n) => n + added);
+    if (this.total() < next.length) this.total.set(next.length);
+    // 全選模式下新到的列也要一起選起來，否則畫面上會出現「沒打勾但其實會被印」的列
+    if (this.selectAllMatching() && items.length > 0) {
+      this.selectedIds.update((ids) => new Set([...ids, ...items.map((r) => r.id)]));
+    }
+  }
+
+  /**
+   * 取一頁進稀疏視窗。同一頁不重複打（`loadedPages` / `inflightPages`）；
+   * 失敗的頁刻意不記入 `loadedPages` ⇒ 下次捲回這一段會再試一次。
    *
    * 使用者體感仍是「一次看得到全部」——這是刻意保留舊 WinForms 的動線，所以不做分頁列。
    */
-  private async loadMore(): Promise<void> {
-    // scroll 事件是同步派送的，所以同步檢查 + 同步 set 就足以擋住連發，不需要 debounce
-    if (this.loadingMore() || this.loading() || !this.hasMore()) return;
+  private async fetchPage(page: number): Promise<void> {
+    if (page < 1) return;
+    if (this.loading() || this.loadedPages.has(page) || this.inflightPages.has(page)) return;
+    this.inflightPages.add(page);
     this.loadingMore.set(true);
     const token = this.searchToken;
-    const page = this.nextPage();
     try {
       const resp = await this.api.search({ ...this.buildQuery(), page, pageSize: PAGE_SIZE });
-      if (token !== this.searchToken) return; // 這批屬於上一次搜尋，丟棄
-      // total 只有第一批有值（後端刻意不重算），這裡不能拿 null 蓋掉畫面上的筆數
-
-      // 去重不是潔癖：另一台筆電同時新增報名會讓 OFFSET 位移 ⇒ 同一 id 可能出現在兩批，
-      // 而 *cdkVirtualFor 的 trackBy 回傳 item.id，遇到重複 key 會丟例外把整個列表炸掉。
-      const known = new Set(this.results().map((r) => r.id));
-      const fresh = resp.items.filter((r) => !known.has(r.id));
-
-      if (fresh.length > 0) {
-        this.results.update((prev) => [...prev, ...fresh]);
-        // 全選模式下新到的列也要一起選起來，否則畫面上會出現「沒打勾但其實會被印」的列
-        if (this.selectAllMatching()) {
-          this.selectedIds.update((ids) => new Set([...ids, ...fresh.map((r) => r.id)]));
-        }
-        this.autoFitColumns(fresh, 'append');
-      }
-
-      this.nextPage.set(page + 1);
-      // 用「這一批有沒有滿」判斷，而不是 results.length < total：
-      // total 是搜尋當下的快照，別人同時新增/刪除會讓它跟實際走到的頁數對不起來
-      this.hasMore.set(resp.items.length >= PAGE_SIZE);
+      if (token !== this.searchToken) return; // 這頁屬於上一次搜尋，丟棄
+      // total 只有第一頁有值（後端刻意不重算），這裡不能拿 null 蓋掉畫面上的筆數
+      this.writePage(page, resp.items);
+      this.autoFitColumns(resp.items, 'append');
       this.saveToState();
     } catch (err) {
-      // 續載失敗不清空已載入的內容，也不擋住之後再試
+      if (token !== this.searchToken) return;
+      // 補載失敗不清掉已載入的內容，也不擋住之後再試
       this.errorMessage.set(toMessage(err));
-      this.hasMore.set(false);
     } finally {
-      this.loadingMore.set(false);
+      // token 不符時 inflight 已被 resetWindow 清空，再 delete 會誤刪新搜尋同號的那一頁
+      if (token === this.searchToken) {
+        this.inflightPages.delete(page);
+        this.loadingMore.set(this.inflightPages.size > 0);
+      }
     }
+  }
+
+  /** 確保 [startRow, endRow] 這一段所需的頁都在（或正在）載入。 */
+  private ensureRowRange(startRow: number, endRow: number): void {
+    for (const page of this.pagesFor(startRow, endRow)) void this.fetchPage(page);
+  }
+
+  /** [startRow, endRow] 這一段還缺哪幾頁（1-based，已載入與飛行中的不算）。 */
+  private pagesFor(startRow: number, endRow: number): number[] {
+    const len = this.rows().length;
+    if (len === 0) return [];
+    const lo = Math.max(0, Math.min(startRow, len - 1));
+    const hi = Math.max(0, Math.min(endRow, len - 1));
+    const pages: number[] = [];
+    for (let pg = Math.floor(lo / PAGE_SIZE) + 1; pg <= Math.floor(hi / PAGE_SIZE) + 1; pg++) {
+      if (!this.loadedPages.has(pg) && !this.inflightPages.has(pg)) pages.push(pg);
+    }
+    return pages;
   }
 
   protected resetForm(): void {
@@ -844,13 +938,16 @@ export class SignupListPage implements OnInit {
     // 在「全部符合條件」模式下動任何一列 ⇒ 退回一般的 id 集合模式。
     // 使用者對這種模式的通用預期就是如此，而且不退的話「已選全部 21,607 筆」會與畫面矛盾。
     this.selectAllMatching.set(false);
-    const items = this.results();
+    const items = this.rows();
     if (event?.shiftKey && this.anchorIndex != null && this.anchorIndex < items.length) {
       const lo = Math.min(this.anchorIndex, index);
       const hi = Math.max(this.anchorIndex, index);
-      const next = new Set(this.anchorSelection);
-      for (let i = lo; i <= hi; i++) next.add(items[i].id);
-      this.selectedIds.set(next);
+      const missing = this.pagesFor(lo, hi);
+      if (missing.length > 0) {
+        void this.selectRangeLoadingMissing(lo, hi, missing);
+        return;
+      }
+      this.selectRange(lo, hi);
       return;
     }
 
@@ -880,13 +977,13 @@ export class SignupListPage implements OnInit {
    * 表頭 checkbox：**只選已載入的列**，不會悄悄變成「全部符合條件的 N 筆」。
    *
    * 要選全部得再按一次「選取符合條件的全部 N 筆」（Gmail 式的兩段動作）。刻意如此：
-   * 續載模式下 results() 只是已載入的批次，讓一個 checkbox 代表兩種完全不同的範圍，
+   * 稀疏視窗下畫面上有一部分是還沒載入的佔位列，讓一個 checkbox 代表兩種完全不同的範圍，
    * 使用者按下列印時才會發現印出來的筆數跟預期不符。
    */
   protected toggleAll(): void {
     const wasAll = this.allSelected();
     this.selectAllMatching.set(false);
-    const next = wasAll ? new Set<string>() : new Set(this.results().map((r) => r.id));
+    const next = wasAll ? new Set<string>() : new Set(this.loadedRows().map((r) => r.id));
     this.selectedIds.set(next);
     this.clearAnchor(); // 全選/全不選後舊錨點已無意義，下一次 shift 需重新指定起點
   }
@@ -894,14 +991,14 @@ export class SignupListPage implements OnInit {
   /** 升級為「選取符合條件的全部 N 筆」：列印改由後端依搜尋條件重查。 */
   protected selectAllMatchingRows(): void {
     this.selectAllMatching.set(true);
-    this.selectedIds.set(new Set(this.results().map((r) => r.id)));
+    this.selectedIds.set(new Set(this.loadedRows().map((r) => r.id)));
     this.clearAnchor();
   }
 
   /** 從全選模式退回「只選已載入的那些」。 */
   protected selectLoadedOnly(): void {
     this.selectAllMatching.set(false);
-    this.selectedIds.set(new Set(this.results().map((r) => r.id)));
+    this.selectedIds.set(new Set(this.loadedRows().map((r) => r.id)));
     this.clearAnchor();
   }
 
@@ -909,6 +1006,50 @@ export class SignupListPage implements OnInit {
     this.selectAllMatching.set(false);
     this.selectedIds.set(new Set());
     this.clearAnchor();
+  }
+
+  /** 選取 [lo, hi]，以錨點當下的選取為基準重算（見 toggleRow）；未載入的槽跳過。 */
+  private selectRange(lo: number, hi: number): void {
+    const items = this.rows();
+    const next = new Set(this.anchorSelection);
+    for (let i = lo; i <= hi && i < items.length; i++) {
+      const r = items[i];
+      if (r) next.add(r.id);
+    }
+    this.selectedIds.set(next);
+  }
+
+  /**
+   * shift 範圍跨過還沒載入的區段（拖滑桿跳過去的那些）：**先把那幾頁補齊再選**。
+   *
+   * 直接選會少選，而且畫面上看不出來——少選比多選危險得多（列印與刪除都吃這個集合）。
+   * 補載超過 CONFIRM_LOAD_ROWS 列才先問一次：那是好幾十趟往返，法會期間 DB 是三台共用的。
+   */
+  private async selectRangeLoadingMissing(
+    lo: number,
+    hi: number,
+    missing: number[],
+  ): Promise<void> {
+    const missingRows = Math.min(missing.length * PAGE_SIZE, hi - lo + 1);
+    if (missingRows > CONFIRM_LOAD_ROWS) {
+      const ok = await this.confirmDialog.ask({
+        title: '選取範圍尚未載入',
+        message:
+          `這段範圍還有約 ${missingRows} 筆沒有載入，要先載入再選取嗎？\n` +
+          '（取消＝只選這段裡已經載入的部分）',
+        confirmLabel: '載入並選取',
+      });
+      if (!ok) {
+        this.selectRange(lo, hi);
+        return;
+      }
+    }
+    const token = this.searchToken;
+    for (const page of missing) {
+      await this.fetchPage(page);
+      if (token !== this.searchToken) return; // 中途重查 ⇒ 這些索引已無意義
+    }
+    this.selectRange(lo, hi);
   }
 
   private setAnchor(index: number, selection: ReadonlySet<string>): void {
@@ -987,7 +1128,7 @@ export class SignupListPage implements OnInit {
 
   private selectedRows(): SignupListItem[] {
     const ids = this.selectedIds();
-    return this.results().filter((r) => ids.has(r.id));
+    return this.loadedRows().filter((r) => ids.has(r.id));
   }
 
   private buildMenuItems(): ContextMenuItem<MenuContext>[] {
@@ -1071,7 +1212,7 @@ export class SignupListPage implements OnInit {
    * ⚠️ 刻意偏離：舊版是 `selectedcount > 0` 就取 `SelectedRows[0]`；新系統多選是常態
    * （批次列印動輒選數百列），沿用會變成「隨機拿第一列代入」。故收斂為**恰好 1 筆才代入**，
    * 與右鍵「代入新增」的 `enabledWhen`（selectedRows.length === 1）同一條規則。
-   * 用 `selectedRows()` 而非 `selectedIds()`：它會用 `results()` 過濾，搜尋換過後殘留的 id 自動失效。
+   * 用 `selectedRows()` 而非 `selectedIds()`：它會用 `loadedRows()` 過濾，搜尋換過後殘留的 id 自動失效。
    */
   protected openCreateOverlay(): void {
     const rows = this.selectedRows();
@@ -1333,7 +1474,12 @@ export class SignupListPage implements OnInit {
     await this.printBatch(v.reportType, start, end);
   }
 
-  protected trackRow = (_: number, item: SignupListItem): string => item.id;
+  /**
+   * **索引 trackBy**（2026-09-02 起）。稀疏視窗裡有 `null` 佔位列拿不出 id，
+   * 而且別台同時新增造成的 OFFSET 位移會讓同一個 id 出現在兩段——用 id 當 key 會直接丟例外
+   * 把整份列表炸掉。改用位置當 key：重複最多是某一列短暫出現兩次，不會壞掉。
+   */
+  protected trackRow = (index: number): number => index;
   protected trackCol = (_: number, col: SignupColumnDef): SignupColumnId => col.id;
 }
 

@@ -1,6 +1,6 @@
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
-import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { ComponentFixture, ComponentFixtureAutoDetect, TestBed } from '@angular/core/testing';
 import type { WritableSignal } from '@angular/core';
 import { provideRouter } from '@angular/router';
 import type { SignupListItem } from '../../core/api/signups/signup.models';
@@ -11,13 +11,34 @@ import { ConfirmDialogService } from '../../shared/confirm-dialog/confirm-dialog
 import { PrintService } from '../../core/print/print.service';
 import { SignupListPage } from './signup-list-page';
 
+/** 稀疏視窗的播種目標：`rows` 之外還有兩格記帳要一起給（見 seed）。 */
+type SeedTarget = {
+  rows: WritableSignal<readonly (SignupListItem | null)[]>;
+  loadedCount: WritableSignal<number>;
+  loadedPages: Set<number>;
+};
+
+/**
+ * 直接把「已載入的列」塞進稀疏視窗（不打 API）。
+ *
+ * 除了 rows 還要補 `loadedCount` 與 `loadedPages`——少了後者，shift 範圍選取會判定
+ * 這一段還沒載入而跑去補頁（非同步），當場選不到東西。
+ */
+const seed = (p: SeedTarget, items: SignupListItem[]): void => {
+  p.rows.set(items);
+  p.loadedCount.set(items.length);
+  p.loadedPages = new Set([1]);
+};
+
 /**
  * 報名維護清單「列選取」的行為鎖：一般點擊 toggle、shift 選取錨點~本列整段，
  * 且從列首 checkbox 點也要吃得到 shift（2026-07-27 需求）。
  */
 describe('SignupListPage（列選取 / shift 範圍選取）', () => {
   type Probe = {
-    results: WritableSignal<SignupListItem[]>;
+    rows: WritableSignal<readonly (SignupListItem | null)[]>;
+    loadedCount: WritableSignal<number>;
+    loadedPages: Set<number>;
     selectedIds: () => ReadonlySet<string>;
     toggleRow(item: SignupListItem, event: MouseEvent | null, index: number): void;
     onCheckboxClick(item: SignupListItem, event: MouseEvent, index: number): void;
@@ -55,7 +76,7 @@ describe('SignupListPage（列選取 / shift 範圍選取）', () => {
     });
     const fixture = TestBed.createComponent(SignupListPage);
     p = probe(fixture);
-    p.results.set(rows);
+    seed(p, rows);
   });
 
   it('一般點擊 = toggle 該列', () => {
@@ -272,7 +293,9 @@ describe('SignupListPage（跨路由保留搜尋條件 / 檢視設定）', () =>
 describe('SignupListPage（工具列「新增報名」的代入規則）', () => {
   type OverlayState = { signupId: string | null; fromSignupId: string | null } | null;
   type Probe = {
-    results: WritableSignal<SignupListItem[]>;
+    rows: WritableSignal<readonly (SignupListItem | null)[]>;
+    loadedCount: WritableSignal<number>;
+    loadedPages: Set<number>;
     toggleRow(item: SignupListItem, event: MouseEvent | null, index: number): void;
     openCreateOverlay(): void;
     editOverlay: () => OverlayState;
@@ -299,7 +322,7 @@ describe('SignupListPage（工具列「新增報名」的代入規則）', () =>
       providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     });
     p = TestBed.createComponent(SignupListPage).componentInstance as unknown as Probe;
-    p.results.set(rows);
+    seed(p, rows);
   });
 
   it('未選任何列 → 空白新增', () => {
@@ -323,7 +346,7 @@ describe('SignupListPage（工具列「新增報名」的代入規則）', () =>
 
   it('選取的列已不在目前結果內 → 不代入（selectedRows() 以 results 過濾）', () => {
     p.toggleRow(rows[1], click(), 1);
-    p.results.set([row('x0'), row('x1')]); // 重新搜尋換掉結果
+    seed(p, [row('x0'), row('x1')]); // 重新搜尋換掉結果
     p.openCreateOverlay();
     expect(p.editOverlay()?.fromSignupId).toBeNull();
   });
@@ -337,7 +360,9 @@ describe('SignupListPage（工具列「新增報名」的代入規則）', () =>
 describe('SignupListPage（右鍵：資料卡依報名類型互斥停用）', () => {
   type MenuCtx = { selectedRows: SignupListItem[]; triggerRow: SignupListItem };
   type Probe = {
-    results: WritableSignal<SignupListItem[]>;
+    rows: WritableSignal<readonly (SignupListItem | null)[]>;
+    loadedCount: WritableSignal<number>;
+    loadedPages: Set<number>;
     toggleRow(item: SignupListItem, event: MouseEvent | null, index: number): void;
     buildMenuItems(): ContextMenuItem<MenuCtx>[];
   };
@@ -419,7 +444,9 @@ describe('SignupListPage（右鍵：資料卡依報名類型互斥停用）', ()
 describe('SignupListPage（右鍵：移動插入至…）', () => {
   type MenuCtx = { selectedRows: SignupListItem[]; triggerRow: SignupListItem };
   type Probe = {
-    results: WritableSignal<SignupListItem[]>;
+    rows: WritableSignal<readonly (SignupListItem | null)[]>;
+    loadedCount: WritableSignal<number>;
+    loadedPages: Set<number>;
     buildMenuItems(): ContextMenuItem<MenuCtx>[];
     successMessage: () => string | null;
     errorMessage: () => string | null;
@@ -472,7 +499,7 @@ describe('SignupListPage（右鍵：移動插入至…）', () => {
       ],
     });
     p = TestBed.createComponent(SignupListPage).componentInstance as unknown as Probe;
-    p.results.set([five, noNumber]);
+    seed(p, [five, noNumber]);
   });
 
   it('恰好選 1 筆有編號 → 啟用', () => {
@@ -534,7 +561,9 @@ describe('SignupListPage（右鍵：移動插入至…）', () => {
 describe('SignupListPage（成功訊息不能被自己的重查蓋掉）', () => {
   type MenuCtx = { selectedRows: SignupListItem[]; triggerRow: SignupListItem };
   type Probe = {
-    results: WritableSignal<SignupListItem[]>;
+    rows: WritableSignal<readonly (SignupListItem | null)[]>;
+    loadedCount: WritableSignal<number>;
+    loadedPages: Set<number>;
     buildMenuItems(): ContextMenuItem<MenuCtx>[];
     successMessage: () => string | null;
   };
@@ -573,7 +602,7 @@ describe('SignupListPage（成功訊息不能被自己的重查蓋掉）', () =>
       ],
     });
     p = TestBed.createComponent(SignupListPage).componentInstance as unknown as Probe;
-    p.results.set([target]);
+    seed(p, [target]);
   });
 
   it('刪除成功後「已刪除 N 筆」真的留在畫面上（不被 search() 清掉）', async () => {
@@ -594,15 +623,24 @@ describe('SignupListPage（成功訊息不能被自己的重查蓋掉）', () =>
  * ——另一台筆電同時新增報名會讓 OFFSET 位移、同一 id 出現在兩批，
  * 而 `*cdkVirtualFor` 的 trackBy 遇到重複 key 會丟例外把整個列表炸掉。
  */
-describe('SignupListPage（捲到底自動續載）', () => {
+/**
+ * 稀疏視窗（2026-09-02）：搜尋一回來就依真總數把整份高度撐開，未載入的槽是 null，
+ * 捲到哪就補哪一頁。取代 2026-08-31 的「只能往後接一批」——現場回報那個版本的
+ * 捲軸右鍵「底部」與滑桿都拉不到真正的最後一筆。
+ */
+describe('SignupListPage（稀疏視窗：捲到哪載到哪）', () => {
   type Probe = {
-    results: WritableSignal<SignupListItem[]>;
+    rows: WritableSignal<readonly (SignupListItem | null)[]>;
+    loadedCount: () => number;
     total: () => number;
     hasMore: () => boolean;
     loadingMore: () => boolean;
+    anchorIndex: number | null;
     search(): Promise<void>;
-    loadMore(): Promise<void>;
     onViewportScroll(): void;
+    scrollToEdge(edge: 'top' | 'bottom'): void;
+    toggleRow(item: SignupListItem, event: MouseEvent | null, index: number): void;
+    selectedIds: () => ReadonlySet<string>;
     vp?: unknown;
     headerInner?: unknown;
   };
@@ -621,14 +659,46 @@ describe('SignupListPage（捲到底自動續載）', () => {
     remark: null, adminName: null, createDate: null,
   });
 
-  /** 第一批：滿一頁（PAGE_SIZE=200）才會有 hasMore。 */
+  /** 一整頁（PAGE_SIZE = 200）。 */
   const fullPage = (prefix: string) =>
     Array.from({ length: 200 }, (_, i) => row(`${prefix}${i}`));
+
+  const ROW_H = 26;
+  /** 大於元件內的 SCROLL_SETTLE_MS（120ms）。 */
+  const SETTLE = 200;
+
+  /** 捲到某一列的位置；viewport 高度固定 10 列。 */
+  const vpAt = (firstRow: number) => {
+    const scrollTop = firstRow * ROW_H;
+    return {
+      getElementRef: () => ({
+        nativeElement: { scrollTop, clientHeight: 10 * ROW_H, scrollLeft: 0 },
+      }),
+      getViewportSize: () => 10 * ROW_H,
+      measureScrollOffset: () => scrollTop,
+      scrollToOffset: vi.fn(),
+    };
+  };
+
+  /** 讓 debounce 觸發並把補頁的 promise 跑完。 */
+  const settle = async () => {
+    await vi.advanceTimersByTimeAsync(SETTLE);
+    await Promise.resolve();
+    await Promise.resolve();
+  };
 
   let p: Probe;
   let search: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
+    vi.useFakeTimers();
+    // 假計時器會把 zoneless 的變更偵測排程一起推進 ⇒ 元件會真的渲染，
+    // 而自繪捲軸的量測 effect 需要 ResizeObserver（jsdom 沒有）。
+    (globalThis as unknown as { ResizeObserver?: unknown }).ResizeObserver ??= class {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    };
     search = vi.fn();
     TestBed.configureTestingModule({
       providers: [
@@ -636,99 +706,138 @@ describe('SignupListPage（捲到底自動續載）', () => {
         provideHttpClientTesting(),
         provideRouter([]),
         { provide: SignupApi, useValue: { search } },
+        // 這一組刻意不讓元件渲染：推進假計時器會順便把變更偵測跑掉，而那會
+        // ① 把 @ViewChild('vp') 覆蓋成 jsdom 裡量不到高度的真 viewport（捲動位置全歸零）
+        // ② 跑 ngOnInit → restoreFromState，把測到一半的選取狀態還原回快照。
+        // 本組測的是元件邏輯（要補哪一頁、選到哪些列），viewport 一律用 vpAt() 的替身。
+        { provide: ComponentFixtureAutoDetect, useValue: false },
       ],
     });
     p = probe(TestBed.createComponent(SignupListPage));
   });
 
-  it('第一批帶 page=1 與 pageSize，total 取後端的真總數', async () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('第一批帶 page=1，視窗依真總數撐開（未載入的槽是 null）', async () => {
     search.mockResolvedValue({ items: fullPage('a'), total: 5000, page: 1, pageSize: 200 });
 
     await p.search();
 
     expect(search).toHaveBeenCalledTimes(1);
     expect(search.mock.calls[0][0]).toMatchObject({ page: 1, pageSize: 200 });
-    expect(p.results().length).toBe(200);
+    expect(p.rows().length).toBe(5000); // ← 捲軸的高度就是這個
+    expect(p.rows()[0]?.id).toBe('a0');
+    expect(p.rows()[199]?.id).toBe('a199');
+    expect(p.rows()[200]).toBeNull();
+    expect(p.loadedCount()).toBe(200);
     expect(p.total()).toBe(5000);
     expect(p.hasMore()).toBe(true);
   });
 
-  it('第一批就拿完 → hasMore 為 false，捲到底也不再發請求', async () => {
+  it('第一批就拿完 → hasMore 為 false，捲動也不再發請求', async () => {
     search.mockResolvedValue({ items: [row('a0')], total: 1, page: 1, pageSize: 200 });
 
     await p.search();
     expect(p.hasMore()).toBe(false);
 
-    await p.loadMore();
+    p.vp = vpAt(0);
+    p.onViewportScroll();
+    await settle();
     expect(search).toHaveBeenCalledTimes(1);
   });
 
-  it('續載把下一批累積進 results（不是取代），並帶遞增的 page', async () => {
+  it('回歸鎖：捲軸「底部」跳到真正的最後一筆，而不是已載入的最後一筆', async () => {
+    search.mockResolvedValue({ items: fullPage('a'), total: 5000, page: 1, pageSize: 200 });
+    await p.search();
+
+    const vp = vpAt(0);
+    p.vp = vp;
+    p.scrollToEdge('bottom');
+
+    // 5000 列 × 26px − 一個 viewport 高；舊版（只認已載入的 200 列）會是 4940
+    expect(vp.scrollToOffset).toHaveBeenLastCalledWith(5000 * ROW_H - 10 * ROW_H);
+  });
+
+  it('跳到中間：只補那一段所屬的那一頁，並寫進正確的槽位', async () => {
     search.mockResolvedValueOnce({ items: fullPage('a'), total: 5000, page: 1, pageSize: 200 });
     await p.search();
 
-    search.mockResolvedValueOnce({ items: fullPage('b'), total: null, page: 2, pageSize: 200 });
-    await p.loadMore();
+    // 第 850 列 ⇒ 第 5 頁（索引 800~999）
+    p.vp = vpAt(850);
+    search.mockResolvedValueOnce({ items: fullPage('e'), total: null, page: 5, pageSize: 200 });
+    p.onViewportScroll();
+    await settle();
 
-    expect(search.mock.calls[1][0]).toMatchObject({ page: 2, pageSize: 200 });
-    expect(p.results().length).toBe(400);
-    expect(p.results()[0].id).toBe('a0');
-    expect(p.results()[200].id).toBe('b0');
-    expect(p.total()).toBe(5000); // 第二批的 total 為 null，不得蓋掉畫面上的筆數
+    expect(search).toHaveBeenCalledTimes(2);
+    expect(search.mock.calls[1][0]).toMatchObject({ page: 5, pageSize: 200 });
+    expect(p.rows()[800]?.id).toBe('e0');
+    expect(p.rows()[850]?.id).toBe('e50');
+    expect(p.rows()[400]).toBeNull(); // 中間沒被順便拖下來
+    expect(p.loadedCount()).toBe(400);
+    expect(p.total()).toBe(5000); // 後續頁的 total 是 null，不得蓋掉畫面上的筆數
   });
 
-  it('回傳含已載入的 id → 去重（重複 key 會讓 cdkVirtualFor 丟例外）', async () => {
+  it('拖曳途中掃過的區段不發請求，只補停下來的那一段', async () => {
     search.mockResolvedValueOnce({ items: fullPage('a'), total: 5000, page: 1, pageSize: 200 });
     await p.search();
 
-    // 模擬別人同時新增報名造成 OFFSET 位移：這一批的第一列與上一批最後一列重複
-    const shifted = [row('a199'), ...fullPage('b').slice(0, 199)];
-    search.mockResolvedValueOnce({ items: shifted, total: null, page: 2, pageSize: 200 });
-    await p.loadMore();
+    search.mockResolvedValue({ items: fullPage('z'), total: null, page: 0, pageSize: 200 });
+    for (const at of [400, 1200, 2400, 3600]) {
+      p.vp = vpAt(at);
+      p.onViewportScroll();
+      await vi.advanceTimersByTimeAsync(30); // 都在 settle 窗內
+    }
+    await settle();
 
-    const ids = p.results().map((r) => r.id);
-    expect(new Set(ids).size).toBe(ids.length);
-    expect(p.results().length).toBe(399);
+    // 只補停下來那一段所需的頁（第 3600 列的可視範圍跨在第 18/19 頁交界上），
+    // 途中掃過的 3 / 7 / 13 頁一次都沒打
+    const pages = search.mock.calls.slice(1).map((c) => (c[0] as { page: number }).page);
+    expect(pages.sort((a, b) => a - b)).toEqual([18, 19]);
   });
 
-  it('續載進行中重複觸發只發一次請求', async () => {
+  it('同一頁不重複打（已載入與飛行中都算）', async () => {
     search.mockResolvedValueOnce({ items: fullPage('a'), total: 5000, page: 1, pageSize: 200 });
     await p.search();
 
     let release!: () => void;
     search.mockReturnValueOnce(
       new Promise((resolve) => {
-        release = () => resolve({ items: fullPage('b'), total: null, page: 2, pageSize: 200 });
+        release = () => resolve({ items: fullPage('c'), total: null, page: 3, pageSize: 200 });
       }),
     );
 
-    const first = p.loadMore();
-    void p.loadMore();
-    void p.loadMore();
-    expect(search).toHaveBeenCalledTimes(2); // 第一批 + 這一次續載
+    p.vp = vpAt(450); // 第 3 頁
+    p.onViewportScroll();
+    await settle();
+    p.onViewportScroll(); // 還在飛
+    await settle();
+    expect(search).toHaveBeenCalledTimes(2);
 
     release();
-    await first;
-    expect(p.results().length).toBe(400);
+    await settle();
+    p.onViewportScroll(); // 已載入
+    await settle();
+    expect(search).toHaveBeenCalledTimes(2);
   });
 
-  it('新搜尋從第一批重來，並覆蓋掉舊結果', async () => {
+  it('新搜尋重建整個視窗（長度換成新的總數）', async () => {
     search.mockResolvedValueOnce({ items: fullPage('a'), total: 5000, page: 1, pageSize: 200 });
     await p.search();
-    search.mockResolvedValueOnce({ items: fullPage('b'), total: null, page: 2, pageSize: 200 });
-    await p.loadMore();
-    expect(p.results().length).toBe(400);
+    expect(p.rows().length).toBe(5000);
 
     search.mockResolvedValueOnce({ items: [row('c0')], total: 1, page: 1, pageSize: 200 });
     await p.search();
 
-    expect(search.mock.calls[2][0]).toMatchObject({ page: 1 });
-    expect(p.results()).toHaveLength(1);
-    expect(p.results()[0].id).toBe('c0');
+    expect(search.mock.calls[1][0]).toMatchObject({ page: 1 });
+    expect(p.rows()).toHaveLength(1);
+    expect(p.rows()[0]?.id).toBe('c0');
+    expect(p.loadedCount()).toBe(1);
     expect(p.hasMore()).toBe(false);
   });
 
-  it('新搜尋期間回來的舊續載回應被丟棄（不會把上一次的結果混進來）', async () => {
+  it('新搜尋期間回來的舊頁被丟棄（不會混進新結果）', async () => {
     search.mockResolvedValueOnce({ items: fullPage('a'), total: 5000, page: 1, pageSize: 200 });
     await p.search();
 
@@ -738,16 +847,36 @@ describe('SignupListPage（捲到底自動續載）', () => {
         releaseStale = () => resolve({ items: fullPage('b'), total: null, page: 2, pageSize: 200 });
       }),
     );
-    const stale = p.loadMore();
+    p.vp = vpAt(250);
+    p.onViewportScroll();
+    await settle();
 
     search.mockResolvedValueOnce({ items: [row('c0')], total: 1, page: 1, pageSize: 200 });
     await p.search();
 
     releaseStale();
-    await stale;
+    await settle();
 
-    expect(p.results()).toHaveLength(1);
-    expect(p.results()[0].id).toBe('c0');
+    expect(p.rows()).toHaveLength(1);
+    expect(p.rows()[0]?.id).toBe('c0');
+    expect(p.loadedCount()).toBe(1);
+  });
+
+  it('shift 範圍跨過未載入的區段 → 先補頁再選，不會少選', async () => {
+    search.mockResolvedValueOnce({ items: fullPage('a'), total: 400, page: 1, pageSize: 200 });
+    await p.search();
+
+    p.toggleRow(p.rows()[0]!, new MouseEvent('click', { cancelable: true }), 0); // 設錨點
+    expect(p.selectedIds().size).toBe(1);
+
+    search.mockResolvedValueOnce({ items: fullPage('b'), total: null, page: 2, pageSize: 200 });
+    // 第 250 列此刻還是佔位列 ⇒ 只能從已載入的那一端 shift 過去
+    p.toggleRow(p.rows()[199]!, new MouseEvent('click', { shiftKey: true, cancelable: true }), 250);
+    await settle();
+
+    expect(search.mock.calls[1][0]).toMatchObject({ page: 2 });
+    expect(p.selectedIds().size).toBe(251); // 0~250 全選到，包含補載回來的那 51 列
+    expect(p.selectedIds().has('b50')).toBe(true);
   });
 });
 
@@ -761,7 +890,9 @@ describe('SignupListPage（捲到底自動續載）', () => {
 describe('SignupListPage（全選符合條件的全部）', () => {
   type MenuCtx = { selectedRows: SignupListItem[]; triggerRow: SignupListItem };
   type Probe = {
-    results: WritableSignal<SignupListItem[]>;
+    rows: WritableSignal<readonly (SignupListItem | null)[]>;
+    loadedCount: WritableSignal<number>;
+    loadedPages: Set<number>;
     total: WritableSignal<number>;
     selectedIds: () => ReadonlySet<string>;
     selectAllMatching: () => boolean;
@@ -808,7 +939,7 @@ describe('SignupListPage（全選符合條件的全部）', () => {
       ],
     });
     p = probe(TestBed.createComponent(SignupListPage));
-    p.results.set(loaded);
+    seed(p, loaded);
     p.total.set(5000);
   });
 

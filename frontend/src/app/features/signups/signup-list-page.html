@@ -131,18 +131,18 @@
     <div class="results-header">
       <span>結果 {{ total() }} 筆</span>
       @if (hasMore()) {
-        <span class="loaded-summary">已載入 {{ results().length }} 筆（往下捲繼續載入）</span>
+        <span class="loaded-summary">已載入 {{ loadedCount() }} 筆（捲到哪就載到哪）</span>
       }
       <button type="button" class="btn btn-sm" (click)="resetColumnWidths()" title="重設欄寬">重設欄寬</button>
       @if (anySelected()) {
         @if (selectAllMatching()) {
           <span class="selection-summary">已選符合條件的全部 {{ total() }} 筆</span>
           <button type="button" class="btn btn-sm" (click)="selectLoadedOnly()">
-            只選已載入的 {{ results().length }} 筆
+            只選已載入的 {{ loadedCount() }} 筆
           </button>
         } @else {
           <span class="selection-summary">已選 {{ selectedCount() }} 筆</span>
-          @if (allSelected() && total() > results().length) {
+          @if (allSelected() && total() > loadedCount()) {
             <button type="button" class="btn btn-sm" (click)="selectAllMatchingRows()">
               選取符合條件的全部 {{ total() }} 筆
             </button>
@@ -165,7 +165,7 @@
       <div class="hint">載入中…</div>
     } @else if (!hasSearched()) {
       <div class="hint">請設定搜尋條件後點「搜尋」</div>
-    } @else if (results().length === 0) {
+    } @else if (total() === 0) {
       <div class="hint">無資料，請重新搜尋！</div>
     } @else {
       <div class="vgrid-zone" appCellTooltip>
@@ -207,43 +207,54 @@
           class="vgrid-viewport has-custom-vscroll"
           (scroll)="onViewportScroll()"
         >
+          <!-- rows() 是稀疏視窗：null ＝這一列所屬的那一段還沒載入（捲到這裡就會補）。
+               trackBy 用索引而非 id——佔位列沒有 id，且 OFFSET 位移會讓同一 id 出現在兩段。 -->
           <div
-            *cdkVirtualFor="let item of results(); let i = index; trackBy: trackRow"
-            class="vgrid-row row-clickable"
+            *cdkVirtualFor="let item of rows(); let i = index; trackBy: trackRow"
+            class="vgrid-row"
             role="row"
-            [class.is-selected]="isSelected(item.id)"
+            [class.row-clickable]="!!item"
+            [class.is-placeholder]="!item"
+            [class.is-selected]="!!item && isSelected(item.id)"
             [style.width.px]="totalGridWidth()"
             [style.grid-template-columns]="gridTemplateColumns()"
             [style.height.px]="rowHeight"
             (mousedown)="onRowMouseDown($event)"
-            (click)="toggleRow(item, $event, i)"
-            (contextmenu)="openRowMenu($event, item, i)"
+            (click)="item && toggleRow(item, $event, i)"
+            (contextmenu)="item && openRowMenu($event, item, i)"
           >
-            @for (col of visibleColumns(); track col.id) {
-              <div
-                class="vgrid-td"
-                role="cell"
-                [attr.data-col]="col.id"
-                [class.dead]="col.cellClass === 'dead'"
-                [class.remark]="col.cellClass === 'remark'"
-                [class.meta-date]="col.cellClass === 'meta-date'"
-              >
-                @switch (col.id) {
-                  @case ('check') {
-                    <!-- 走 (click) 而非 (change)：change 的 event 不帶 shiftKey，
-                         用 change 的話從 checkbox 點選就永遠吃不到 shift 範圍選取。 -->
-                    <input
-                      type="checkbox"
-                      [checked]="isSelected(item.id)"
-                      (click)="onCheckboxClick(item, $event, i)"
-                    />
+            @if (item) {
+              @for (col of visibleColumns(); track col.id) {
+                <div
+                  class="vgrid-td"
+                  role="cell"
+                  [attr.data-col]="col.id"
+                  [class.dead]="col.cellClass === 'dead'"
+                  [class.remark]="col.cellClass === 'remark'"
+                  [class.meta-date]="col.cellClass === 'meta-date'"
+                >
+                  @switch (col.id) {
+                    @case ('check') {
+                      <!-- 走 (click) 而非 (change)：change 的 event 不帶 shiftKey，
+                           用 change 的話從 checkbox 點選就永遠吃不到 shift 範圍選取。 -->
+                      <input
+                        type="checkbox"
+                        [checked]="isSelected(item.id)"
+                        (click)="onCheckboxClick(item, $event, i)"
+                      />
+                    }
+                    @default {
+                      <!-- 文字包一層 span 才吃得到 text-overflow，也才量得出「有沒有被截斷」
+                           （appCellTooltip 據此決定是否顯示完整內容） -->
+                      <span class="vgrid-td-text">{{ col.accessor ? col.accessor(item) : '' }}</span>
+                    }
                   }
-                  @default {
-                    <!-- 文字包一層 span 才吃得到 text-overflow，也才量得出「有沒有被截斷」
-                         （appCellTooltip 據此決定是否顯示完整內容） -->
-                    <span class="vgrid-td-text">{{ col.accessor ? col.accessor(item) : '' }}</span>
-                  }
-                }
+                </div>
+              }
+            } @else {
+              <!-- 佔位列：這一段還沒載入。留白會看起來像「查到的資料是空的」，故明講載入中。 -->
+              <div class="vgrid-td vgrid-placeholder-cell" role="cell">
+                <span class="vgrid-td-text">載入中…</span>
               </div>
             }
           </div>

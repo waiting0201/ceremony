@@ -169,6 +169,17 @@
   font-size: var(--font-size-md-plus);
 }
 
+/* 稀疏視窗的佔位列（2026-09-02）：那一段還沒載入。
+   跨滿整列（grid-column 1/-1）而不是只佔第一欄，否則右邊會是一片空白像查無資料。 */
+.vgrid-row.is-placeholder {
+  cursor: default;
+
+  .vgrid-placeholder-cell {
+    grid-column: 1 / -1;
+    color: var(--c-text-disabled);
+  }
+}
+
 /* 自繪垂直捲軸（2026-07-21）：原生捲軸右鍵事件攔不到、macOS 又是 0 寬懸浮捲軸，
    故隱藏原生垂直捲軸、改自繪，才能跨平台支援「捲軸右鍵子選單」。 */
 .vgrid-scroll-wrap {

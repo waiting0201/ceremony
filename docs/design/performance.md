@@ -12,7 +12,7 @@ related_docs:
   - ../blueprints/signup-management.md
   - ../blueprints/printing-reports.md
 keywords: [performance, 效能, 索引, index, cache, dapper, query, paging, virtualization, signals]
-last_updated: 2026-08-31 (**搜尋分頁落地**〔`/signups` 與 `/believers` 加 OFFSET/FETCH；SLA「單頁 50 筆」改為「單批 200 筆」——那句話原本是**孤兒契約**，全 repo 沒有任何實作支持它；驗收清單「所有 search endpoint 強制分頁」勾起〕＋**§3 的 keyset 規則加上前提**〔「大 OFFSET > 10000 改 keyset」的前提是有索引可 seek，本專案的 ORDER BY 排在 7 表 join 的 view 上、WHERE 是 `LIKE '%key%'`，兩者都不成立 ⇒ keyset 買不到掃描節省，真正買到的是 Top-N Sort〕＋新增「分頁查詢的 ORDER BY 必須有唯一 tiebreaker」為硬規則。先前 2026-08-29 (**「索引是互補不是第一手段」被現場推翻一次**〔法會期間三台同時卡 8 秒，根因是配號的範圍鎖在無索引的表上鎖了整張 `Signups`——應用層手段救不了鎖範圍。新原則：**用了範圍鎖，支撐它的索引就是正確性的前提、不是優化**。已加 migration 0005；SLA 表新增「多台併發搜尋」一列〕。同日先前 2026-08-02 (§8 改寫：前端分段廢止〔續印改由 Windows 原生列印對話框的「頁面範圍」承接〕，2 GB 上限改由**後端串流落檔**解決〔Merge 吃檔案路徑、成品寫 FileStream、job 存暫存檔、/file 用 DeleteOnClose〕；明記這不是常數峰值〔PdfSharp AddPage 仍 O(頁數)，5000 筆 ~700MB 安全、15000 筆仍吃緊〕；SearchByIdsAsync 的 2100 參數上限**隨分段移除而回歸**，改記為仍存在的限制。先前 2026-07-31 (§8 補記：2 GB 上限已由前端分段解決〔plan 取清單 → 200 筆一段逐段建 job，峰值與總筆數無關〕，後端串流化合併因此不必要；記錄被順帶修掉的 SearchByIdsAsync 2100 參數上限；補「列印時間由印表機決定，5000 張約 2.8 小時，分段不會變快」)。先前 2026-07-28 (§8 列印批次改寫成 job 模型：補實測數據〔799 筆 datacard 渲染 5.4s／合併 1.6s／成品 107 MB〕、記錄 PdfSharp 合併的 2 GB MemoryStream 上限〔19018 筆會爆，屬既有限制〕、250ms 輪詢的成本與理由、記憶體保留策略；SLA 表加「進度回報延遲」一列。先前 2026-06-29 DB 解除凍結：索引改為可走 migration 的待評估選項)))
+last_updated: 2026-09-02 (**`/signups` 前端改稀疏視窗**〔捲到哪補哪一頁、可隨機跳頁；後端 endpoint 與 SLA 不變，但「全序 ORDER BY（末尾 SignupID）」從「分頁不漏列」升格為**隨機跳頁的前提**。分頁驗收清單那條同步註明 `/signups` 與 `/believers` 的前端策略已不同〕。先前 2026-08-31 (**搜尋分頁落地**〔`/signups` 與 `/believers` 加 OFFSET/FETCH；SLA「單頁 50 筆」改為「單批 200 筆」——那句話原本是**孤兒契約**，全 repo 沒有任何實作支持它；驗收清單「所有 search endpoint 強制分頁」勾起〕＋**§3 的 keyset 規則加上前提**〔「大 OFFSET > 10000 改 keyset」的前提是有索引可 seek，本專案的 ORDER BY 排在 7 表 join 的 view 上、WHERE 是 `LIKE '%key%'`，兩者都不成立 ⇒ keyset 買不到掃描節省，真正買到的是 Top-N Sort〕＋新增「分頁查詢的 ORDER BY 必須有唯一 tiebreaker」為硬規則。先前 2026-08-29 (**「索引是互補不是第一手段」被現場推翻一次**〔法會期間三台同時卡 8 秒，根因是配號的範圍鎖在無索引的表上鎖了整張 `Signups`——應用層手段救不了鎖範圍。新原則：**用了範圍鎖，支撐它的索引就是正確性的前提、不是優化**。已加 migration 0005；SLA 表新增「多台併發搜尋」一列〕。同日先前 2026-08-02 (§8 改寫：前端分段廢止〔續印改由 Windows 原生列印對話框的「頁面範圍」承接〕，2 GB 上限改由**後端串流落檔**解決〔Merge 吃檔案路徑、成品寫 FileStream、job 存暫存檔、/file 用 DeleteOnClose〕；明記這不是常數峰值〔PdfSharp AddPage 仍 O(頁數)，5000 筆 ~700MB 安全、15000 筆仍吃緊〕；SearchByIdsAsync 的 2100 參數上限**隨分段移除而回歸**，改記為仍存在的限制。先前 2026-07-31 (§8 補記：2 GB 上限已由前端分段解決〔plan 取清單 → 200 筆一段逐段建 job，峰值與總筆數無關〕，後端串流化合併因此不必要；記錄被順帶修掉的 SearchByIdsAsync 2100 參數上限；補「列印時間由印表機決定，5000 張約 2.8 小時，分段不會變快」)。先前 2026-07-28 (§8 列印批次改寫成 job 模型：補實測數據〔799 筆 datacard 渲染 5.4s／合併 1.6s／成品 107 MB〕、記錄 PdfSharp 合併的 2 GB MemoryStream 上限〔19018 筆會爆，屬既有限制〕、250ms 輪詢的成本與理由、記憶體保留策略；SLA 表加「進度回報延遲」一列。先前 2026-06-29 DB 解除凍結：索引改為可走 migration 的待評估選項))))
 ---
 
 ## ⚠️ 重要前提
@@ -100,8 +100,9 @@ var result = await conn.QueryAsync<Signup, Believer, CeremonyCategory, SignupRow
 在加索引之前，應用層必須先以下列手段壓低成本，避免大表搜尋 full scan（即使日後加了索引，這些仍是基本盤）：
 
 1. **強制 server-side 分頁**：所有 list endpoint 接 `page` + `pageSize`，預設 200、max 500。`OFFSET / FETCH NEXT`
-   （2026-08-31 已於 `/signups`、`/believers` 落地；預設值由 50 改為 200 是因為前端走捲到底續載，
-   pageSize 直接決定 round trip 次數）
+   （2026-08-31 已於 `/signups`、`/believers` 落地；預設值由 50 改為 200 是因為前端逐頁載入，
+   pageSize 直接決定 round trip 次數。`/signups` 2026-09-02 起改為**稀疏視窗**——捲到哪補哪一頁、
+   可隨機跳頁，故後端的全序 `ORDER BY`（末尾 `SignupID`）是這件事的前提）
 2. **善用既有 view**：`SignupView`、`BelieverView` 在 DB 已存在，可能 DBA 為其加過內部 index（EDMX 看不到）— 用 view 取代手寫 JOIN，可能命中既有 plan cache
 3. **限縮可搜尋組合**：UI 上必填年份 + 法會（限縮 result set），再用其他條件補
 4. **限縮可排序欄位白名單**：避免 user 在無 index 欄位 sort
@@ -432,7 +433,7 @@ Electron 主程序預載：
 
 ## 驗收
 
-- [x] 所有 search endpoint 強制分頁 — 2026-08-31 `GET /signups`、`GET /believers` 已做（前端為捲到底續載，不是分頁列）。admins / zipcodes / signup-logs / prepay 仍未做（資料量小，暫不處理）
+- [x] 所有 search endpoint 強制分頁 — 2026-08-31 `GET /signups`、`GET /believers` 已做（前端不是分頁列：`/signups` 走稀疏視窗隨機跳頁〔2026-09-02〕、`/believers` 仍是捲到底續載）。admins / zipcodes / signup-logs / prepay 仍未做（資料量小，暫不處理）
 - [ ] **DB 無變更**（無新 index、無新表、無新欄位）
 - [ ] 50k 筆 signups 下搜尋 P95 < 1s（應用層分頁緩解）
 - [ ] 編號生成在 10 concurrent client 下無碰撞（UPDLOCK + HOLDLOCK）
