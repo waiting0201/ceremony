@@ -7,8 +7,8 @@ related_agents:
 related_docs:
   - architecture.md
   - workflows/code-review.md
-keywords: [conventions, 命名, commit, 分支, lint, 風格, versioning, 版本, semver]
-last_updated: 2026-06-18
+keywords: [conventions, 命名, commit, 分支, lint, 風格, versioning, 版本, semver, remote, push, nas, github]
+last_updated: 2026-09-04
 ---
 
 ## Commit Message
@@ -42,6 +42,48 @@ Refs: #123
 - `refactor/<short-desc>` — 重構
 - `docs/<short-desc>` — 文件
 - `chore/<short-desc>` — 雜項
+
+保留分支（不要手動在上面開發）：
+
+- `nas` — 由 `scripts/push-nas.sh` 每次重建，父節點永遠跟著當前分支走。詳見下方「Remote 分流」。
+
+## Remote 分流（Remote_GitHub / Remote_NAS）
+
+本專案有兩個 remote，收的內容不同：
+
+| Remote | 位置 | 內容 |
+|---|---|---|
+| `Remote_GitHub` | `github.com/waiting0201/ceremony` | 乾淨版——**不含** `mockup/`、`output/`、`reference/` |
+| `Remote_NAS` | `/Volumes/public/Repo/ceremony2026`（bare） | 完整版——額外帶 `mockup/`、`reference/` |
+
+### 為什麼要用腳本，不能只靠 .gitignore
+
+`.gitignore` 是 **repo 層級**的：同一個 commit 推到哪個 remote 內容都一樣，git 沒有「依 remote 忽略不同目錄」這種機制。所以改用兩條分支：
+
+```
+master ──────────────────────────────► Remote_GitHub   (乾淨)
+   └─ + chore(nas): 納入本機資產
+      = nas ────────────────────────► Remote_NAS/master (--force)
+```
+
+`nas` 分支的那個 commit 由腳本用暫存 index（`GIT_INDEX_FILE`）產生，**不切分支、不動工作區**；父節點每次跟著 master 走，所以對 NAS 必然是 `--force`（單人備份用的 bare repo，可接受）。
+
+### 用法
+
+```bash
+./scripts/push.sh          # 兩邊一起推（平常用這個）
+./scripts/push-github.sh   # 只推 GitHub
+./scripts/push-nas.sh      # 只推 NAS
+```
+
+`push-nas.sh` 要求工作區乾淨（否則 `add -f` 會把 WIP 一起塞進 NAS commit）；`push-github.sh` 推之前會擋下 `master` 上殘留的 `mockup/` `output/` `reference/` 追蹤檔。
+
+### 邊界
+
+- **`*.bak` / `*.trn` 連 NAS 也不進**：`reference/` 裡那顆 102M 的 DB 備份含 PII，一旦 commit 就永久留在歷史裡。要改的話拿掉 `push-nas.sh` 的 `':!*.bak' ':!*.trn'` 兩行。
+- **`output/` 兩邊都不進**：純本地 PDF 校對輸出，沒有保存價值。
+- **`.DS_Store` 一律排除**。
+- 這三個目錄在 `.gitignore` 內，`master` 不追蹤它們；NAS 端靠 `git add -f` 補回。
 
 ## 程式碼命名
 
