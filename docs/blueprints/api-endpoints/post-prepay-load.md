@@ -17,7 +17,7 @@ related_docs:
   - ../legacy-coverage/load-prepay-form.md
   - post-signups.md
 keywords: [prepay, load, batch, strategy, idempotent, 6 case]
-last_updated: 2026-07-17
+last_updated: 2026-09-04
 ---
 
 ## 規格
@@ -100,23 +100,34 @@ WHERE Year=@TargetYear AND CeremonyCategoryID=@TargetCeremonyId AND SignupType=@
 ### Step 4: 查源信眾（含 fixed 與 non-fixed 兩批）
 
 ```sql
-SELECT s.*, b.IsFixedNumber, b.EmployeeType, c.Sort AS PrepayCeremonySort
+SELECT s.*,                                   -- 含 s.Name/Phone/HallName/EmployeeType/IsFixedNumber（per-signup 覆寫欄）
+       COALESCE(s.IsFixedNumber, b.IsFixedNumber) AS IsFixedNumber,   -- 有效值：分組/保號用
+       COALESCE(s.EmployeeType,  b.EmployeeType)  AS EmployeeType,
+       b.Name AS BelieverName, b.Phone AS BelieverPhone, b.HallName AS BelieverHallName,  -- log 快照回退用
+       MZ.City, MZ.Area, TZ.City, TZ.Area,    -- log 快照的城市/區域
+       c.Sort AS PrepayCeremonySort
 FROM dbo.Signups s
 INNER JOIN dbo.Believers b ON b.BelieverID = s.BelieverID
 LEFT JOIN dbo.CeremonyCategorys c ON c.CeremonyCategoryID = s.PrepayCeremonyCategoryID
+LEFT JOIN dbo.Zipcodes MZ ON MZ.ZipcodeID = s.MailZipcodeID
+LEFT JOIN dbo.Zipcodes TZ ON TZ.ZipcodeID = s.TextZipcodeID
 WHERE s.Year = @SourceYear
   AND s.CeremonyCategoryID = @SourceCeremonyId
   AND s.SignupType = @SignupType
-  AND (@EmployeeType IS NULL OR b.EmployeeType = @EmployeeType)
+  AND (@EmployeeType IS NULL OR COALESCE(s.EmployeeType, b.EmployeeType) = @EmployeeType)
   AND s.PrepayYear IS NOT NULL
   AND (
        (s.PrepayYear = @TargetYear AND c.Sort >= @TargetSort)
     OR (s.PrepayYear > @TargetYear AND s.PrepayCeremonyCategoryID IS NOT NULL)
   )
-ORDER BY b.IsFixedNumber DESC, s.Number
+ORDER BY COALESCE(s.IsFixedNumber, b.IsFixedNumber) DESC, s.Number
 ```
 
 > `IsFixedNumber DESC` 讓 fixed 先處理（決定 gaps），non-fixed 後處理（填 gaps）。
+>
+> **2026-09-04**：分組篩選與 `IsFixedNumber` 由 `b.X` 改為 `COALESCE(s.X, b.X)`——與 `SignupView` 同一套語意，
+> 等同「那一季報名畫面上看到的值」。使用者定案「載入我選的那一季留的一樣的資料」，見
+> [prepay-loading.md](../prepay-loading.md)。
 
 ### Step 5: 兩階段配號（對齊舊 line 113-196 行為）
 
@@ -167,6 +178,10 @@ WHERE Year=@TargetYear AND CeremonyCategoryID=@TargetCeremonyId AND SignupType=@
 
 每筆新建的 Signup 同交易插入對應的 SignupLog（與 [post-signups.md](post-signups.md) 同 pattern）。
 
+> **2026-09-04**：log 的 `Name`/`Phone`/`HallName` 改寫「那一季的**有效值**」（per-signup 覆寫優先、否則信眾主檔），
+> `MailCity`/`MailZone`/`TextCity`/`TextZone` 由 source 查詢 join `Zipcodes` 取得（原先一律 null）。
+> log 是純快照、沒有 view 的 COALESCE 回退，所以不能像 Signup 那樣留 null。
+>
 > ⚠️ **Log 的 Name 不能沿用 Signup 的 null（2026-07-17 修正）**：`dbo.SignupLogs.Name` 是 **NOT NULL**（`dbo.Signups.Name` 才 nullable）。SignupLog 是新版補強、舊系統載入預繳不寫 log，故不受「對齊舊系統留 null」約束——寫入 `Believers.Name` 快照（source 查詢已 join Believers，`PrepaySourceRow.BelieverName`）。Phone 留 null（該欄 nullable）。
 
 ## 業務規則
@@ -184,7 +199,7 @@ WHERE Year=@TargetYear AND CeremonyCategoryID=@TargetCeremonyId AND SignupType=@
 | Fixed 跳號→gaps 收集、`oneno = Number+1` | line 125-136 | `PrepayNumberAllocator`（含往回設，`nextNo = n+1`） |
 | Non-fixed 從 gaps 取號 | line 184-193 | 同 |
 | PrepayYear 結轉 | line 117 | step 6 同條件 |
-| **Name/Phone 留 null** | line 84-115（未設） | ✅ 對齊：`BuildCandidate` Signup.Name/Phone = null（SignupLog 快照 Name＝信眾姓名，見 step 8） |
+| **Name/Phone 留 null** | line 84-115（未設） | ❌ **刻意偏離（2026-09-04）**：`BuildCandidate` 原封沿用來源那一季報名列的 Name/Phone/HallName/EmployeeType/IsFixedNumber（含 null）。舊系統時代 Signups 無這些自有欄，照搬會讓那一季改過的電話/堂號被信眾主檔舊值蓋掉（客訴）。SignupLog 快照則寫有效值 |
 | 無 idempotency | – | **新版 step 7 補強** |
 | 無並行鎖（單機 WinForms） | – | **新版補** UPDLOCK/HOLDLOCK + `sp_getapplock` |
 | 無顯式 transaction（EF SaveChanges） | line 820 | **新版**單一 SqlTransaction，失敗全 rollback |

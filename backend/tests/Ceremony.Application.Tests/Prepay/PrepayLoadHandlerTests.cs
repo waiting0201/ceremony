@@ -23,21 +23,25 @@ public sealed class PrepayLoadHandlerTests
 
     private static PrepaySourceRow Src(Guid? bid = null, int? num = null, bool fixedNum = false,
         int signupType = 1, int? prepayYear = null, Guid? prepayCat = null, int? prepaySort = null,
-        string? prepayTitle = null) =>
+        string? prepayTitle = null, string? name = "來源姓名", string? phone = "0912",
+        string? hallName = "來源堂號", int? signupEmployeeType = 1, bool? signupIsFixedNumber = null) =>
         new(
             SignupId: Guid.NewGuid(),
             BelieverId: bid ?? Guid.NewGuid(),
             SignupType: signupType,
-            NumberTitle: "No", Number: num, Fee: 100, Name: "來源姓名", Phone: "0912",
+            NumberTitle: "No", Number: num, Fee: 100, Name: name, Phone: phone,
+            HallName: hallName,
+            SignupEmployeeType: signupEmployeeType,
+            SignupIsFixedNumber: signupIsFixedNumber ?? fixedNum,
             LivingNames: [null, null, null, null, null, null],
             DeadNames: [null, null, null, null, null, null],
-            MailZipcodeId: null, MailZipcode: null, MailAddress: "a",
-            TextZipcodeId: null, TextZipcode: null, TextAddress: null,
+            MailZipcodeId: null, MailZipcode: null, MailCity: "台北市", MailZone: "中正區", MailAddress: "a",
+            TextZipcodeId: null, TextZipcode: null, TextCity: null, TextZone: null, TextAddress: null,
             Remark: null,
             PrepayYear: prepayYear, PrepayCeremonyCategoryId: prepayCat,
             PrepayCeremonySort: prepaySort, PrepayCeremonyTitle: prepayTitle,
             IsFixedNumber: fixedNum, EmployeeType: 1,
-            BelieverName: "信眾姓名");
+            BelieverName: "信眾姓名", BelieverPhone: "0900", BelieverHallName: "信眾堂號");
 
     /// <summary>攔截傳給 repo 的候選清單並回傳 canned 結果。</summary>
     private (List<PrepayCandidate> fixedC, List<PrepayCandidate> nonFixedC) CaptureBatch(PrepayLoadResponse canned)
@@ -104,7 +108,7 @@ public sealed class PrepayLoadHandlerTests
     }
 
     [Fact]
-    public async Task Splits_fixed_and_nonFixed_and_leaves_Name_Phone_null()
+    public async Task Splits_fixed_and_nonFixed_and_copies_source_season_fields()
     {
         _repo.Setup(r => r.GetCeremonyCategoryAsync(TargetCat, default)).ReturnsAsync(("春季", 1));
         var f = Src(num: 5, fixedNum: true, prepayYear: 115);
@@ -121,15 +125,60 @@ public sealed class PrepayLoadHandlerTests
         fixedC[0].PreservedNumber.Should().Be(5, because: "固定候選帶原號");
         nonFixedC[0].PreservedNumber.Should().BeNull(because: "非固定候選不保留來源號");
 
-        // 對齊舊系統：預繳建立的 Signup 不帶 Name / Phone；
-        // 但 SignupLog（新版補強，DB Name 欄 NOT NULL）寫入信眾姓名快照、Phone 留 null。
-        fixedC[0].Signup.Name.Should().BeNull();
-        fixedC[0].Signup.Phone.Should().BeNull();
-        fixedC[0].Log.Name.Should().Be("信眾姓名");
-        fixedC[0].Log.Phone.Should().BeNull();
+        // 2026-09-04：載入來源那一季報名列上的值，不再一律留 null 讓 view 回退（可能過期的）信眾主檔。
+        fixedC[0].Signup.Name.Should().Be("來源姓名");
+        fixedC[0].Signup.Phone.Should().Be("0912");
+        fixedC[0].Signup.HallName.Should().Be("來源堂號");
+        fixedC[0].Signup.EmployeeType.Should().Be(1);
+        fixedC[0].Signup.IsFixedNumber.Should().BeTrue();
+        nonFixedC[0].Signup.Name.Should().Be("來源姓名");
+        nonFixedC[0].Signup.Phone.Should().Be("0912");
+
+        // Log 是純快照（無 view 回退）→ 寫那一季的有效值。
+        fixedC[0].Log.Name.Should().Be("來源姓名");
+        fixedC[0].Log.Phone.Should().Be("0912");
+        fixedC[0].Log.HallName.Should().Be("來源堂號");
+        fixedC[0].Log.MailCity.Should().Be("台北市");
+        fixedC[0].Log.MailZone.Should().Be("中正區");
+    }
+
+    [Fact]
+    public async Task SourceWithoutOverrides_keeps_nulls_so_view_falls_back_to_believer()
+    {
+        _repo.Setup(r => r.GetCeremonyCategoryAsync(TargetCat, default)).ReturnsAsync(("春季", 1));
+        // 那一季本來就沒有自有值（舊系統寫入的列）→ 新報名同樣留 null，顯示仍回退信眾主檔。
+        var src = Src(num: 3, prepayYear: 115, name: null, phone: null, hallName: null,
+            signupEmployeeType: null, fixedNum: false) with { SignupIsFixedNumber = null };
+        _repo.Setup(r => r.GetPrepaySourcesAsync(114, SourceCat, 1, 1, 115, 1, default)).ReturnsAsync([src]);
+        var (_, nonFixedC) = CaptureBatch(Canned());
+
+        await CreateSut().HandleAsync(Req(), _caller);
+
         nonFixedC[0].Signup.Name.Should().BeNull();
         nonFixedC[0].Signup.Phone.Should().BeNull();
+        nonFixedC[0].Signup.HallName.Should().BeNull();
+        nonFixedC[0].Signup.EmployeeType.Should().BeNull();
+        nonFixedC[0].Signup.IsFixedNumber.Should().BeNull();
+
+        // 但 log 沒有回退機制 → 寫信眾主檔快照（Name 欄且為 NOT NULL）。
         nonFixedC[0].Log.Name.Should().Be("信眾姓名");
+        nonFixedC[0].Log.Phone.Should().Be("0900");
+        nonFixedC[0].Log.HallName.Should().Be("信眾堂號");
+    }
+
+    [Fact]
+    public async Task ClearedHallName_stays_empty_string_not_believer_fallback()
+    {
+        _repo.Setup(r => r.GetCeremonyCategoryAsync(TargetCat, default)).ReturnsAsync(("春季", 1));
+        // 空字串＝那一季明確清空堂號（哨兵值，見 signup-hallname-isolation.md）→ 載入後仍是空白。
+        var src = Src(num: 3, prepayYear: 115, hallName: "");
+        _repo.Setup(r => r.GetPrepaySourcesAsync(114, SourceCat, 1, 1, 115, 1, default)).ReturnsAsync([src]);
+        var (_, nonFixedC) = CaptureBatch(Canned());
+
+        await CreateSut().HandleAsync(Req(), _caller);
+
+        nonFixedC[0].Signup.HallName.Should().BeEmpty();
+        nonFixedC[0].Log.HallName.Should().BeEmpty();
     }
 
     [Fact]

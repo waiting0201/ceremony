@@ -12,7 +12,7 @@ related_docs:
   - signup-management.md
   - ceremony-category.md
 keywords: [prepay, 預繳, 載入預繳, LoadPrepayForm, 固定編號, 空號填補]
-last_updated: 2026-08-29 (載入前的二次確認由瀏覽器原生 `confirm()` 改為共用 `ConfirmDialogService.ask()`〔客訴「載入預繳之後回到報名維護，能手動輸入的欄位卡住不能輸入，重開系統才恢復」——Electron 的原生 JS 對話框是掛在視窗上的系統 modal，關掉後鍵盤焦點不保證回到 web contents，症狀因此跨頁且比路由活得久。回歸鎖 `prepay-page.spec.ts` 2 案〕。先前 2026-07-17
+last_updated: 2026-09-04 (載入預繳改為「原封搬來源那一季的資料」——Name/Phone/堂號/員工類型/固定編號沿用來源報名列，分組與保號改讀 COALESCE(s,b)〔客訴「載入 115 中元到秋季，電話卻是更早的那筆」〕，推翻 2026-07-04「對齊舊系統一律留 null」與 2026-07-21「預繳保號讀信眾主檔」。先前 2026-08-29 載入前二次確認改用 ConfirmDialogService.ask()）
 ---
 
 ## 背景與動機
@@ -121,17 +121,33 @@ WHERE prepay_year IS NOT NULL
 - 預繳年 = 目標年 時，只取「排序在目標法會之後（含）」的預繳
 - 預繳年 > 目標年 時，全部載入（保留 prepay info 給更後續法會）
 
-## 複製欄位 vs 不複製
+## 複製欄位（2026-09-04 起：來源那一季有什麼就搬什麼）
 
 **複製**：SignupType / BelieverID / NumberTitle / Fee / 6×LivingName / 6×DeadName / MailZipcodeID+MailAddress / TextZipcodeID+TextAddress / Remark / 符合條件的 prepay info
+／**Name / Phone / HallName / EmployeeType / IsFixedNumber**（2026-09-04 起，見下）
 
-> 註：舊系統另會複製 `MailZipcode`/`TextZipcode` 非正規化**字串**欄；新版（含一般報名 POST /signups）一律不寫這兩欄——顯示端（SignupView 城市/區域、表單區號、列印）皆由 `MailZipcodeID` join Zipcodes 推導，該字串欄無讀取方，屬無實質影響的系統性差異（2026-07-17 對齊核對確認）。
+### Name / Phone / 三個 per-signup 覆寫欄 —— 2026-09-04 改為「原封搬那一季的值」
 
-**不複製**：Name / Phone（新建 Signup 此兩欄為 **null**；列印時若需姓名則從 Believer 取）
+**使用者回報**：「載入 115 年中元資料至秋季，但電話卻不是 115 年中元的電話，而是更早的那筆。」
 
-> ✅ **已對齊（2026-07-04）**：舊 LoadPrepayForm 建立的 Signup 完全不設 Name/Phone（[LoadPrepayForm.cs:84-115](../../reference/old/Ceremony/LoadPrepayForm.cs#L84-L115)），而一般報名 NewSignupForm **有**設（[NewSignupForm.cs:253-254](../../reference/old/Ceremony/NewSignupForm.cs#L253)）。新版 `PrepayLoadHandler.BuildCandidate` 曾誤從來源複製 Name/Phone，已改為 `null`，與舊系統一致。
+**根因**：舊 LoadPrepayForm 建立的 Signup 完全不設 `Name`/`Phone`（[LoadPrepayForm.cs:84-115](../../reference/old/Ceremony/LoadPrepayForm.cs#L84-L115)），新版 2026-07-04 對齊稽核照搬，連 2026-07-21 新增的三個 per-signup 覆寫欄（堂號/員工類型/固定編號）也一律寫 null。null 在 `SignupView` 會 COALESCE 回退 **信眾主檔**——所以使用者在 115 年中元那筆報名上改過的電話（存在 `Signups.Phone`）根本沒被帶過去，畫面顯示的是信眾主檔那個更早、沒跟著更新的號碼。舊系統時代 Signups 沒有這些自有欄，這個「對齊」在新版資料模型下就等於丟資料。
+
+**定案（使用者，2026-09-04）**：載入預繳要載入「我選的那一季留的一樣的資料」。
+
+| 欄位 | 新行為 |
+|---|---|
+| `Signups.Name` / `Phone` / `HallName` / `EmployeeType` / `IsFixedNumber` | **原封沿用來源那一季報名列的值，含 null**。null 不是「清空」而是「那一季本來就沒有自有值」→ 新報名同樣留 null → view 照樣回退信眾主檔，顯示結果與那一季一致 |
+| `HallName = ''`（空字串哨兵，見 [signup-hallname-isolation.md](signup-hallname-isolation.md)） | 原封帶過去 → 那一季明確清空的堂號，載入後仍是空白（不會被主檔堂號長回來） |
+| 分組篩選（員工類型）、配號保號（固定編號） | 改讀 `COALESCE(s.X, b.X)`＝那一季畫面上的有效值（**推翻** 2026-07-21「預繳保號維持讀信眾主檔」；使用者同日確認「全部都看那一季的值」） |
+| `SignupLogs` 的 Name / Phone / HallName / MailCity / MailZone / TextCity / TextZone | log 是純快照、沒有 view 回退機制 → 寫**有效值**（per-signup 覆寫優先、否則信眾主檔）。City/Zone 由 source 查詢 join `Zipcodes` 取得，不再一律 null |
+
+> 註：`MailZipcode`/`TextZipcode` 這兩個非正規化**字串**欄不由 handler 帶——`InsertPrepayBatchAsync` 的 INSERT 直接以子查詢從 `Zipcodes` 依 ZipcodeID 取快照（`SignupView` 的區號欄讀的正是它們），城市/區域顯示則一律由 `MailZipcodeID` join 推導（2026-07-17 對齊核對確認）。
+
+#### 歷史（保留決策脈絡）
+
+> ✅ **2026-07-04 對齊**：新版 `BuildCandidate` 曾從來源複製 Name/Phone，當時改為 `null` 對齊舊系統。**已於 2026-09-04 推翻**（理由如上）。
 >
-> 🔧 **修正（2026-07-17）**：7/4 版把 **SignupLog 快照的 Name 也設成 null**，但 `dbo.SignupLogs.Name` 是 **NOT NULL**（`dbo.Signups.Name` 才是 nullable）→ 每次真實載入必觸發 SqlException 515、整批 rollback、前端顯示「未預期的伺服器錯誤」。SignupLog 是新版補強（舊系統載入預繳**不寫 log**），不受「對齊舊系統」約束——改為比照 POST /signups 的 log 語意寫入**信眾姓名快照**（`Believers.Name`，NOT NULL 保證有值）；Signup.Name 維持 null 不變、兩者 Phone 皆 null。當時 326 測試全綠仍漏掉的原因見 [gotchas.md](../gotchas.md)「SignupLogs.Name NOT NULL」條。
+> 🔧 **修正（2026-07-17）**：7/4 版把 **SignupLog 快照的 Name 也設成 null**，但 `dbo.SignupLogs.Name` 是 **NOT NULL**（`dbo.Signups.Name` 才是 nullable）→ 每次真實載入必觸發 SqlException 515、整批 rollback、前端顯示「未預期的伺服器錯誤」。SignupLog 是新版補強（舊系統載入預繳**不寫 log**），不受「對齊舊系統」約束——改為寫信眾姓名快照。2026-09-04 進一步改為寫「那一季的有效值」（`Name ?? BelieverName`，仍保證 NOT NULL）。
 
 ## 設計決策
 
@@ -174,7 +190,7 @@ WHERE prepay_year IS NOT NULL
 - [x] 6 case 用 `PrepayGroups` 表驅動（SignupType × EmployeeType）
 - [x] gap-filling 演算法與舊系統輸出對齊（含 `nextNo = 固定號+1` 往回設；`PrepayNumberAllocatorTests`）
 - [x] 預繳條件 predicate 完整支援同年/跨年情境
-- [x] 不複製 Name / Phone（新 Signup 兩欄為 null；SignupLog 快照 Name＝信眾姓名（DB NOT NULL）、Phone＝null；`PrepayLoadHandlerTests` + 整合測試真實載入回歸鎖）
+- [x] Name / Phone / 三個 per-signup 覆寫欄原封沿用來源那一季（2026-09-04；log 快照寫有效值、Name 仍保證 NOT NULL；`PrepayLoadHandlerTests` 3 案 + 整合測試「來源電話/堂號 ≠ 信眾主檔」回歸鎖）
 - [x] 載入失敗整個 rollback（單一 transaction）
 - [x] 並行安全：UPDLOCK/HOLDLOCK 讀 MAX + `sp_getapplock`（真實 MSSQL 整合測試）
 - [ ] 通過 [qa-testing](../workflows/qa-testing.md)（實機多筆載入驗收待印表機/現場）

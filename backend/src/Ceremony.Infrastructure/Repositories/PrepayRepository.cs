@@ -37,31 +37,41 @@ public sealed class PrepayRepository(IDbConnectionFactory factory) : IPrepayRepo
     {
         // 預繳條件：(PrepayYear=targetYear AND prepay.Sort>=targetSort) OR (PrepayYear>targetYear AND PrepayCeremonyCategoryID 不空)
         // 對齊 LoadPrepayForm.cs:80 source filter
+        //
+        // 2026-09-04：分組篩選與 IsFixedNumber 改讀 COALESCE(s.X, b.X)（＝那一季報名畫面上的值），
+        // 不再只看信眾主檔——使用者定案「載入預繳要載入我選的那一季留的一樣的資料」。
         const string sql = """
             SELECT
               s.SignupID, s.BelieverID, s.SignupType, s.NumberTitle, s.Number, s.Fee,
               s.Name, s.Phone,
+              -- per-signup 覆寫欄原封帶出：原樣寫進新報名（null 代表那一季本來就回退信眾主檔）
+              s.HallName AS SignupHallName, s.EmployeeType AS SignupEmployeeType, s.IsFixedNumber AS SignupIsFixedNumber,
               s.LivingNameOne, s.LivingNameTwo, s.LivingNameThree, s.LivingNameFour, s.LivingNameFive, s.LivingNameSix,
               s.DeadNameOne,   s.DeadNameTwo,   s.DeadNameThree,   s.DeadNameFour,   s.DeadNameFive,   s.DeadNameSix,
-              s.MailZipcodeID, s.MailZipcode, s.MailAddress,
-              s.TextZipcodeID, s.TextZipcode, s.TextAddress,
+              s.MailZipcodeID, s.MailZipcode, MZ.City AS MailCity, MZ.Area AS MailZone, s.MailAddress,
+              s.TextZipcodeID, s.TextZipcode, TZ.City AS TextCity, TZ.Area AS TextZone, s.TextAddress,
               s.Remark,
               s.PrepayYear, s.PrepayCeremonyCategoryID,
               pc.Sort AS PrepayCeremonySort, pc.Title AS PrepayCeremonyTitle,
-              b.IsFixedNumber, b.EmployeeType, b.Name AS BelieverName
+              -- 有效值（與 SignupView 同一套 COALESCE 語意）：配號保號 / 分組用
+              COALESCE(s.IsFixedNumber, b.IsFixedNumber) AS IsFixedNumber,
+              COALESCE(s.EmployeeType, b.EmployeeType)   AS EmployeeType,
+              b.Name AS BelieverName, b.Phone AS BelieverPhone, b.HallName AS BelieverHallName
             FROM dbo.Signups s
             INNER JOIN dbo.Believers b ON b.BelieverID = s.BelieverID
             LEFT JOIN dbo.CeremonyCategorys pc ON pc.CeremonyCategoryID = s.PrepayCeremonyCategoryID
+            LEFT JOIN dbo.Zipcodes MZ ON MZ.ZipcodeID = s.MailZipcodeID
+            LEFT JOIN dbo.Zipcodes TZ ON TZ.ZipcodeID = s.TextZipcodeID
             WHERE s.Year = @SourceYear
               AND s.CeremonyCategoryID = @SourceCat
               AND s.SignupType = @SignupType
-              AND (@EmployeeType IS NULL OR b.EmployeeType = @EmployeeType)
+              AND (@EmployeeType IS NULL OR COALESCE(s.EmployeeType, b.EmployeeType) = @EmployeeType)
               AND s.PrepayYear IS NOT NULL
               AND (
                    (s.PrepayYear = @TargetYear AND pc.Sort >= @TargetSort)
                 OR (s.PrepayYear > @TargetYear AND s.PrepayCeremonyCategoryID IS NOT NULL)
               )
-            ORDER BY b.IsFixedNumber DESC, s.Number
+            ORDER BY COALESCE(s.IsFixedNumber, b.IsFixedNumber) DESC, s.Number
             """;
 
         await using var conn = await factory.CreateOpenAsync(ct);
@@ -91,6 +101,9 @@ public sealed class PrepayRepository(IDbConnectionFactory factory) : IPrepayRepo
                 Fee: d["Fee"] as int?,
                 Name: d["Name"] as string,
                 Phone: d["Phone"] as string,
+                HallName: d["SignupHallName"] as string,
+                SignupEmployeeType: d["SignupEmployeeType"] as int?,
+                SignupIsFixedNumber: d["SignupIsFixedNumber"] as bool?,
                 LivingNames:
                 [
                     d["LivingNameOne"] as string, d["LivingNameTwo"] as string, d["LivingNameThree"] as string,
@@ -103,9 +116,13 @@ public sealed class PrepayRepository(IDbConnectionFactory factory) : IPrepayRepo
                 ],
                 MailZipcodeId: d["MailZipcodeID"] as int?,
                 MailZipcode: d["MailZipcode"] as string,
+                MailCity: d["MailCity"] as string,
+                MailZone: d["MailZone"] as string,
                 MailAddress: d["MailAddress"] as string,
                 TextZipcodeId: d["TextZipcodeID"] as int?,
                 TextZipcode: d["TextZipcode"] as string,
+                TextCity: d["TextCity"] as string,
+                TextZone: d["TextZone"] as string,
                 TextAddress: d["TextAddress"] as string,
                 Remark: d["Remark"] as string,
                 PrepayYear: d["PrepayYear"] as int?,
@@ -114,7 +131,9 @@ public sealed class PrepayRepository(IDbConnectionFactory factory) : IPrepayRepo
                 PrepayCeremonyTitle: d["PrepayCeremonyTitle"] as string,
                 IsFixedNumber: d["IsFixedNumber"] is bool b && b,
                 EmployeeType: d["EmployeeType"] as int?,
-                BelieverName: (string)d["BelieverName"]!));
+                BelieverName: (string)d["BelieverName"]!,
+                BelieverPhone: d["BelieverPhone"] as string,
+                BelieverHallName: d["BelieverHallName"] as string));
         }
         return list;
     }
@@ -185,6 +204,8 @@ public sealed class PrepayRepository(IDbConnectionFactory factory) : IPrepayRepo
                 INSERT INTO dbo.Signups (
                   SignupID, Year, CeremonyCategoryID, SignupType, BelieverID,
                   NumberTitle, Number, Fee, Name, Phone,
+                  -- per-signup 覆寫欄：原封沿用來源那一季的值（null → view COALESCE 回退信眾主檔）
+                  HallName, EmployeeType, IsFixedNumber,
                   LivingNameOne, LivingNameTwo, LivingNameThree, LivingNameFour, LivingNameFive, LivingNameSix,
                   DeadNameOne, DeadNameTwo, DeadNameThree, DeadNameFour, DeadNameFive, DeadNameSix,
                   MailZipcodeID, MailAddress, TextZipcodeID, TextAddress,
@@ -194,6 +215,7 @@ public sealed class PrepayRepository(IDbConnectionFactory factory) : IPrepayRepo
                 ) VALUES (
                   @SignupId, @Year, @CeremonyCategoryId, @SignupType, @BelieverId,
                   @NumberTitle, @Number, @Fee, @Name, @Phone,
+                  @HallName, @EmployeeType, @IsFixedNumber,
                   @L1, @L2, @L3, @L4, @L5, @L6,
                   @D1, @D2, @D3, @D4, @D5, @D6,
                   @MailZipcodeId, @MailAddress, @TextZipcodeId, @TextAddress,
@@ -227,6 +249,7 @@ public sealed class PrepayRepository(IDbConnectionFactory factory) : IPrepayRepo
                 {
                     s.SignupId, s.Year, s.CeremonyCategoryId, s.SignupType, s.BelieverId,
                     s.NumberTitle, Number = number, s.Fee, s.Name, s.Phone,
+                    s.HallName, s.EmployeeType, s.IsFixedNumber,
                     L1 = s.LivingNames[0], L2 = s.LivingNames[1], L3 = s.LivingNames[2],
                     L4 = s.LivingNames[3], L5 = s.LivingNames[4], L6 = s.LivingNames[5],
                     D1 = s.DeadNames[0], D2 = s.DeadNames[1], D3 = s.DeadNames[2],

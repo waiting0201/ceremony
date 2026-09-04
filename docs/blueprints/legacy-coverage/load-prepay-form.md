@@ -7,7 +7,7 @@ legacy_path: reference/old/Ceremony/LoadPrepayForm.cs
 legacy_lines: 925
 audit_status: complete
 coverage_percentage: 100
-last_audited: 2026-05-27
+last_audited: 2026-09-04
 baseline_completed: 2026-05-27
 total_methods: 8
 related_agents:
@@ -18,12 +18,13 @@ related_docs:
   - ../prepay-loading.md
   - README.md
 keywords: [legacy, coverage, load-prepay, 預繳載入]
-last_updated: 2026-07-17
+last_updated: 2026-09-04
 ---
 
 > ✅ **完成 (2026-05-27)**：8 個方法全對應實作或前端化；100% 覆蓋。**第 2 個 complete form**。
 > 🎯 已 ship POST /api/v1/prepay/load — 780 行 switch 重構成 data-driven `PrepayGroups` strategy table（6 → 1 個 case），並補強 idempotency（per-believer dedup）+ SignupLog 同步寫入。
 > 🔧 **2026-07-04 對齊稽核修正**：(1) Name/Phone 曾誤從來源複製 → 改回 null（舊 LoadPrepayForm 不設此兩欄）；(2) 配號往回設 `nextNo = 固定號+1` 完全對齊舊系統（原 `Math.Max` 偏離）；(3) **並行鎖真正落地**——舊文件/註解聲稱有 UPDLOCK/applock 但實作缺，已重構為「讀 MAX（UPDLOCK/HOLDLOCK）→ 配號 → insert」單一 transaction + `sp_getapplock`；(4) 預覽模式確認**不實作**（對齊舊系統單鍵載入）。配號抽為純函式 `PrepayNumberAllocator`。詳見 [prepay-loading.md](../prepay-loading.md)、[gotchas.md](../../gotchas.md)。
+> 🔁 **2026-09-04 刻意偏離舊系統（使用者定案）**：7/4 的 (1)「Name/Phone 留 null」**推翻**——舊系統時代 `Signups` 沒有 Name/Phone 以外的自有欄，照搬「留 null」到新版資料模型等於丟資料：使用者在來源那一季報名上改過的電話/堂號存在 `Signups` 自有欄，載入後卻被 `SignupView` 的 COALESCE 回退成信眾主檔的舊值（客訴「載入 115 中元到秋季，電話是更早的那筆」）。現改為**原封沿用來源那一季報名列**的 Name/Phone/HallName/EmployeeType/IsFixedNumber（含 null），且分組篩選與保號改讀 `COALESCE(s.X, b.X)`。覆蓋率不受影響（仍逐行解釋），但本 form 自此有一項**有意識的行為差異**，見 [prepay-loading.md](../prepay-loading.md)。
 > 🔧 **2026-07-17 修正 7/4 稽核引入的 regression**：(1) 的「Name 留 null」被過度套到 SignupLog 快照，但 `dbo.SignupLogs.Name` 為 NOT NULL（舊系統載入預繳根本不寫 log，此欄無「對齊」問題）→ 真實載入必 500。已改 log Name＝`Believers.Name` 快照；Signup.Name 維持 null。整合測試補上真實 source 的載入回歸鎖。
 
 ## 稽核總覽

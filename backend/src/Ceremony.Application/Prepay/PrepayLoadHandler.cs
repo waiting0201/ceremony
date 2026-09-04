@@ -34,7 +34,8 @@ public sealed class PrepayLoadHandler(IPrepayRepository repo)
         var targetTitle = targetCategory.Title;
         var targetSort = targetCategory.Sort;
 
-        // 3. 查源資料（已 join Believer + PrepayCeremonyCategorys；ORDER BY IsFixedNumber DESC, Number）
+        // 3. 查源資料（已 join Believer + PrepayCeremonyCategorys + Zipcodes；
+        //    分組篩選與 IsFixedNumber 都用「那一季報名上的有效值」COALESCE(s, b)；ORDER BY IsFixedNumber DESC, Number）
         var sources = await repo.GetPrepaySourcesAsync(
             req.SourceYear,
             req.SourceCeremonyId,
@@ -99,13 +100,16 @@ public sealed class PrepayLoadHandler(IPrepayRepository repo)
             BelieverId: s.BelieverId,
             NumberTitle: numberTitle,
             Fee: s.Fee,
-            // 對齊舊 LoadPrepayForm：預繳建立的 Signup 不帶 Name/Phone（留 null），列印時姓名從 Believer 取。
-            Name: null!,
-            Phone: null,
-            // 預繳建立的報名不帶 per-signup 覆寫（留 null）→ SignupView COALESCE 回退信眾值。
-            HallName: null,
-            EmployeeType: null,
-            IsFixedNumber: null,
+            // 2026-09-04 使用者定案「載入我選的那一季留的一樣的資料」：姓名/電話與三個 per-signup 覆寫欄
+            // 全部原封沿用來源那一季報名列的值（含 null）。null 不是「清空」而是「那一季本來就沒有自己的值」，
+            // 新報名同樣留 null → SignupView COALESCE 回退信眾主檔，顯示結果與那一季一致。
+            // （推翻 2026-07-04 稽核的「對齊舊 LoadPrepayForm 一律留 null」——舊行為會讓那一季改過的
+            //   電話/堂號在載入後被信眾主檔的舊值蓋掉，正是使用者回報的缺陷。）
+            Name: s.Name!,
+            Phone: s.Phone,
+            HallName: s.HallName,
+            EmployeeType: s.SignupEmployeeType,
+            IsFixedNumber: s.SignupIsFixedNumber,
             LivingNames: s.LivingNames,
             DeadNames: s.DeadNames,
             MailZipcodeId: s.MailZipcodeId,
@@ -124,20 +128,20 @@ public sealed class PrepayLoadHandler(IPrepayRepository repo)
             Year: req.TargetYear,
             CeremonyCategoryTitle: targetCeremonyTitle,
             SignupType: group.SignupType,
-            HallName: null,
-            // SignupLog 是新版補強（舊系統載入預繳不寫 log），且 dbo.SignupLogs.Name 為 NOT NULL，
-            // 不能沿用 Signup 的 null——比照 POST /signups 的 log 語意寫入信眾姓名快照。
-            Name: s.BelieverName,
-            Phone: null,
+            // SignupLog 是純快照（無 view 回退），所以三欄寫「那一季畫面上的有效值」＝
+            // per-signup 覆寫優先、否則信眾主檔（dbo.SignupLogs.Name 另為 NOT NULL，本來就不能留 null）。
+            HallName: s.EffectiveHallName,
+            Name: s.EffectiveName,
+            Phone: s.EffectivePhone,
             NumberTitle: numberTitle,
             Fee: s.Fee,
             LivingNames: s.LivingNames,
             DeadNames: s.DeadNames,
-            MailCity: null,
-            MailZone: null,
+            MailCity: s.MailCity,
+            MailZone: s.MailZone,
             MailAddress: s.MailAddress,
-            TextCity: null,
-            TextZone: null,
+            TextCity: s.TextCity,
+            TextZone: s.TextZone,
             TextAddress: s.TextAddress,
             Remark: s.Remark,
             PrepayYear: carryForward ? s.PrepayYear : null,

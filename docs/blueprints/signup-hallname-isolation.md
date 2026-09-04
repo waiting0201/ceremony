@@ -15,7 +15,7 @@ related_docs:
   - ../business-rules-implicit.md
   - ../glossary.md
 keywords: [堂號, HallName, 信眾連動, 資料隔離, 代入新增, 編輯報名, Believers, Signups]
-last_updated: 2026-07-31 (新增「補丁：清空堂號必須存空字串」——方案 A 的 COALESCE 讓清空存 null 被回退成信眾堂號、堂號刪不掉〔客訴〕，改以空字串當明確清空的哨兵值，view 與並行期舊系統皆不動；先前 2026-07-21 使用者反轉 2026-06-29 決策：三欄改 per-signup 可編輯，採方案 A；DbUp 加欄 + SignupView COALESCE + 前後端可編輯)
+last_updated: 2026-09-04 (推翻「預繳保號維持讀信眾」——預繳載入改讀有效值 COALESCE(S.X, B.X) 且三欄原封搬進新報名，見 prepay-loading.md； 先前 2026-07-31 (新增「補丁：清空堂號必須存空字串」——方案 A 的 COALESCE 讓清空存 null 被回退成信眾堂號、堂號刪不掉〔客訴〕，改以空字串當明確清空的哨兵值，view 與並行期舊系統皆不動；先前 2026-07-21 使用者反轉 2026-06-29 決策：三欄改 per-signup 可編輯，採方案 A；DbUp 加欄 + SignupView COALESCE + 前後端可編輯))
 ---
 
 ## 決議與實作（2026-07-21：反轉為方案 A）
@@ -28,7 +28,10 @@ last_updated: 2026-07-31 (新增「補丁：清空堂號必須存空字串」—
   - `0003` `SignupView` 三欄改讀 `COALESCE(S.X, B.X)`，並新增數值 `EmployeeType` 欄（前端 select 用）。view 內 Name/Phone 早已是同款「S 為 null 回退 B」pattern。
 - **後端**：`CreateSignupRequest` 加 `EmployeeType`/`IsFixedNumber`（`HallName` 已有）；`SignupWriteModel` 加三欄；INSERT/UPDATE 寫 Signups 自有欄；三個 handler（Create/Update/InsertShift）把三欄帶入 write model（employeeType 超 1–3→null）；`SignupListItem` 加數值 `EmployeeType`；四個 SELECT + mapping 補讀。**維持不回寫 Believer**（`Edit_never_writes_back_to_Believer` 回歸仍綠）。
 - **前端**：報名表單三欄由唯讀改**可編輯**（員工類型 select、固定編號 checkbox、堂號 input，參考 believer-edit-form）；form group 加三 control；pick/apply/prefill 帶回值；submit 由表單值送出；未選信眾自動建立時用表單值建立新信眾。
-- **預繳保號維持讀信眾**（使用者指定）：per-signup 的 isFixedNumber 只影響該筆顯示/搜尋篩選；預繳載入保號仍讀 `Believers.IsFixedNumber`（Prepay 不改）。
+- ~~**預繳保號維持讀信眾**（使用者指定）：per-signup 的 isFixedNumber 只影響該筆顯示/搜尋篩選；預繳載入保號仍讀 `Believers.IsFixedNumber`（Prepay 不改）。~~
+  **2026-09-04 推翻**：預繳載入的分組篩選（員工類型）與保號（固定編號）改讀 `COALESCE(Signups.X, Believers.X)`，
+  三欄的值也原封搬進新報名——使用者定案「載入預繳要載入我選的那一季留的一樣的資料」。見
+  [prepay-loading.md](prepay-loading.md)。
 - **測試**：新增 Create/Update/InsertShift 單元測試（三欄寫進 write model、不回寫 Believer、employeeType 超範圍→null）＋整合測試（per-signup 隔離：改 A 不影響 B、不動信眾；COALESCE 回退）。Application 205 / Integration 66 / Infrastructure 107 綠、前端 ng build 綠。
 
 ### 補丁（2026-07-31）：清空堂號必須存空字串

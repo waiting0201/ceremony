@@ -148,12 +148,17 @@ public sealed class PrepayEndpointsTests(CeremonyApiFactory factory) : IClassFix
         {
             employeeType = 1,
             name = believerName,
+            phone = "0900-000-000",      // 信眾主檔（舊）電話：載入後不該冒出來
+            hallName = "主檔堂號",
             mailAddress = "整合測試地址",
         });
         believerResp.StatusCode.Should().Be(HttpStatusCode.Created);
         var believer = await believerResp.Content.ReadFromJsonAsync<Application.Believers.BelieverListItem>();
 
         // 2. 源報名（帶預繳 targetYear + 春季）
+        //    刻意讓報名上的電話/堂號與信眾主檔不同 —— 這是「載入預繳帶到更早的電話」缺陷的重現條件
+        const string sourcePhone = "0911-111-111";
+        const string sourceHallName = "來源堂號";
         var srcResp = await client.PostAsJsonAsync("/api/v1/signups", new
         {
             year = sourceYear,
@@ -161,6 +166,8 @@ public sealed class PrepayEndpointsTests(CeremonyApiFactory factory) : IClassFix
             signupType = 1,
             believerId = believer!.Id,
             name = believerName,
+            phone = sourcePhone,
+            hallName = sourceHallName,
             mailAddress = "整合測試地址",
             prepayYear = targetYear,
             prepayCeremonyCategoryId = spring,
@@ -183,21 +190,24 @@ public sealed class PrepayEndpointsTests(CeremonyApiFactory factory) : IClassFix
         load!.Loaded.Should().Be(1);
         load.Skipped.Should().Be(0);
 
-        // 4. 目標年應有這位信眾的新 Signup（Name 對齊舊系統留 null，列表顯示名靠 Believer join）
+        // 4. 目標年應有這位信眾的新 Signup，且電話/堂號＝來源那一季報名上的值（非信眾主檔的舊值）
+        //    回歸鎖：2026-09-04 使用者回報「載入 115 中元到秋季，電話卻是更早的那筆」。
         var listResp = await client.GetAsync(
             $"/api/v1/signups?year={targetYear}&ceremonyCategoryId={spring}&signupType=1");
         listResp.StatusCode.Should().Be(HttpStatusCode.OK);
         var list = await listResp.Content.ReadFromJsonAsync<SignupListResponse>();
         var created = list!.Items.Single(i => i.BelieverId == believer.Id);
         created.Number.Should().BeGreaterThan(0);
+        created.Phone.Should().Be(sourcePhone);
+        created.HallName.Should().Be(sourceHallName);
 
-        // 5. 對應 SignupLog 存在，Name = 信眾姓名快照
+        // 5. 對應 SignupLog 存在，快照＝那一季的有效值
         var logsResp = await client.GetAsync($"/api/v1/signups/{created.Id}/logs");
         logsResp.StatusCode.Should().Be(HttpStatusCode.OK);
         var logs = await logsResp.Content.ReadFromJsonAsync<SignupLogListResponse>();
         logs!.Total.Should().Be(1);
         logs.Items[0].Name.Should().Be(believerName);
-        logs.Items[0].Phone.Should().BeNull();
+        logs.Items[0].Phone.Should().Be(sourcePhone);
 
         // 6. 重跑 → idempotent：同信眾不重複載入
         var rerunResp = await client.PostAsJsonAsync("/api/v1/prepay/load", LoadBody());
