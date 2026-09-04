@@ -45,19 +45,19 @@ public static class ReportPageSizes
 
         public double HeightMm => HeightCm * 10;
 
-        /// <summary>X-Report-Page-Size 的值，例：資料卡為 "210000x148000"。</summary>
+        /// <summary>X-Report-Page-Size 的值，例：資料卡為 "210000x150000"。</summary>
         public string ToHeaderValue() => $"{WidthMicrons}x{HeightMicrons}";
     }
 
     private static readonly Dictionary<string, PageSize> Sizes = new(StringComparer.OrdinalIgnoreCase)
     {
         // MinInkInsetMm 為 2026-09-02 以 Ceremony.PrintSim --profile ideal 實測（見 PageSize 註解）。
-        ["datacard"] = new(21.0, 14.8, "資料卡", 7.5),   // A5 橫
+        ["datacard"] = new(21.0, 15.0, "資料卡", 7.5),   // 210×150（2026-09-04 現場實測；A5 是 210×148，差 2mm）
         ["receipt"] = new(21.0, 29.7, "收據", 27.3),           // A4 直（雙聯，2 頁）
         ["tablet"] = new(11.5, 25.5, "薦牌", 4.1),            // 薦牌窄長；25.5 為 2026-07-05 使用者實測值（RDLC 原 25.4）
         ["text"] = new(36.5, 26.2, "文牒", 30.2),              // 文牒超寬
         ["worship"] = new(21.0, 29.6, "普桌", 6.2),           // 普桌（比 A4 少 0.1cm，沿用 RDLC 值）
-        ["worshipcard"] = new(21.0, 14.8, "普桌資料卡", 7.5),  // 普桌資料卡，A5 橫（舊系統無此報表，名稱來自現場 runbook）
+        ["worshipcard"] = new(21.0, 15.0, "普桌資料卡", 7.5),  // 普桌資料卡 210×150（同資料卡；舊系統無此報表，名稱來自現場 runbook）
         // 列印位置校正頁（2026-09-02 / S2）。**這是工具不是業務報表**，但它走同一條送印通道，
         // 所以必須有紙張尺寸與表單名。刻意用 A4：每台驅動都內建 ⇒ 自動選紙一定命中，
         // 校正頁本身不會因為選錯紙而測到假的偏差。

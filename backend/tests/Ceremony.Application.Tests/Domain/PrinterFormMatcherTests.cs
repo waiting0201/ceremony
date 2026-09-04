@@ -34,7 +34,7 @@ public sealed class PrinterFormMatcherTests
     [Fact]
     public void Datacard_and_worshipcard_share_a_size_but_not_a_form_name()
     {
-        // 尺寸相同（21×14.8）卻是不同的紙——名稱是唯一能分辨的東西。
+        // 尺寸相同（21×15.0）卻是不同的紙——名稱是唯一能分辨的東西。
         ReportPageSizes.TryGet("datacard", out var card).Should().BeTrue();
         ReportPageSizes.TryGet("worshipcard", out var worshipCard).Should().BeTrue();
 
@@ -49,7 +49,7 @@ public sealed class PrinterFormMatcherTests
     public static TheoryData<string, string, int, int, PrinterFormMatcher.FormMatch> LegacyForms => new()
     {
         // reportType,   表單名,   舊寬,  舊高,  期望判定
-        { "datacard", "資料卡", 794, 560, PrinterFormMatcher.FormMatch.SizeMismatch },   // −8.32 / −5.76
+        { "datacard", "資料卡", 794, 560, PrinterFormMatcher.FormMatch.SizeMismatch },   // −8.32 / −7.76
         { "receipt", "收據", 827, 1170, PrinterFormMatcher.FormMatch.Exact },            // +0.06 / +0.18
         { "tablet", "薦牌", 453, 1000, PrinterFormMatcher.FormMatch.SizeMismatch },      // +0.06 / −1.00
         { "text", "文牒", 1370, 990, PrinterFormMatcher.FormMatch.SizeMismatch },        // −17.02 / −10.54
@@ -75,7 +75,7 @@ public sealed class PrinterFormMatcherTests
 
         // 這兩個數字會直接進診斷紀錄的 formMismatchMm，對得上 runbook 的重建清單。
         result.WidthDiffMm.Should().BeApproximately(-8.32, 0.01);
-        result.HeightDiffMm.Should().BeApproximately(-5.76, 0.01);
+        result.HeightDiffMm.Should().BeApproximately(-7.76, 0.01);
     }
 
     // ───────────────────────── 容差邊界 ─────────────────────────
@@ -88,7 +88,7 @@ public sealed class PrinterFormMatcherTests
     public void Tolerance_boundary_is_inclusive_at_half_a_millimetre(
         double deltaMm, PrinterFormMatcher.FormMatch expected)
     {
-        var form = new PrinterFormMatcher.DriverForm("資料卡", 257, 210 + deltaMm, 148);
+        var form = new PrinterFormMatcher.DriverForm("資料卡", 257, 210 + deltaMm, 150);
 
         PrinterFormMatcher.Match("datacard", [form]).Match.Should().Be(expected);
     }
@@ -96,8 +96,8 @@ public sealed class PrinterFormMatcherTests
     [Fact]
     public void Quantisation_noise_of_hundredths_of_an_inch_does_not_trip_the_tolerance()
     {
-        // 正確建立的 210×148mm 表單，驅動經 1/100 吋量化後回報 827×583 → 210.06×148.08mm。
-        PrinterFormMatcher.Match("datacard", [Form("資料卡", 827, 583)])
+        // 正確建立的 210×150mm 表單，驅動經 1/100 吋量化後回報 827×591 → 210.06×150.11mm。
+        PrinterFormMatcher.Match("datacard", [Form("資料卡", 827, 591)])
             .Match.Should().Be(PrinterFormMatcher.FormMatch.Exact);
     }
 
@@ -106,7 +106,7 @@ public sealed class PrinterFormMatcherTests
     [Fact]
     public void Missing_form_is_not_found()
     {
-        var result = PrinterFormMatcher.Match("text", [Form("A4", 827, 1170), Form("資料卡", 827, 583)]);
+        var result = PrinterFormMatcher.Match("text", [Form("A4", 827, 1170), Form("資料卡", 827, 591)]);
 
         result.Match.Should().Be(PrinterFormMatcher.FormMatch.NotFound);
         result.FormName.Should().Be("文牒");
@@ -117,7 +117,7 @@ public sealed class PrinterFormMatcherTests
     public void Same_size_form_with_a_different_name_is_never_substituted()
     {
         // 「資料卡」與「普桌資料卡」尺寸完全相同——靜默代換會讓報表印在別種紙上而沒有任何訊號。
-        PrinterFormMatcher.Match("worshipcard", [Form("資料卡", 827, 583)])
+        PrinterFormMatcher.Match("worshipcard", [Form("資料卡", 827, 591)])
             .Match.Should().Be(PrinterFormMatcher.FormMatch.NotFound);
     }
 
@@ -135,7 +135,7 @@ public sealed class PrinterFormMatcherTests
         // 逐行對齊舊系統的 foreach + break。
         var result = PrinterFormMatcher.Match(
             "datacard",
-            [Form("資料卡", 827, 583, kind: 301), Form("資料卡", 794, 560, kind: 302)]);
+            [Form("資料卡", 827, 591, kind: 301), Form("資料卡", 794, 560, kind: 302)]);
 
         result.Form!.Value.Kind.Should().Be(301);
         result.Match.Should().Be(PrinterFormMatcher.FormMatch.Exact);
@@ -172,8 +172,8 @@ public sealed class PrinterFormMatcherTests
     /// <summary>現場那台的形狀：驅動只列得出資料卡與普桌資料卡，伺服器上六張都在。</summary>
     private static readonly PrinterFormMatcher.ServerForm[] AllSixOnServer =
     [
-        Server("資料卡", 210, 148),
-        Server("普桌資料卡", 210, 148),
+        Server("資料卡", 210, 150),
+        Server("普桌資料卡", 210, 150),
         Server("薦牌", 115, 255),
         Server("收據", 210, 297),
         Server("文牒", 365, 262),
@@ -184,7 +184,7 @@ public sealed class PrinterFormMatcherTests
     public void Refine_reports_not_listed_when_the_form_exists_on_the_server_but_the_driver_omits_it()
     {
         // 驅動只回報資料卡 ⇒ 薦牌是 NotFound；但伺服器上薦牌建得好好的、尺寸也對。
-        var driver = PrinterFormMatcher.Match("tablet", [Form("資料卡", 827, 583)]);
+        var driver = PrinterFormMatcher.Match("tablet", [Form("資料卡", 827, 591)]);
         driver.Match.Should().Be(PrinterFormMatcher.FormMatch.NotFound);
 
         var refined = PrinterFormMatcher.Refine("tablet", driver, AllSixOnServer);
@@ -201,7 +201,7 @@ public sealed class PrinterFormMatcherTests
     {
         var driver = PrinterFormMatcher.Match("tablet", []);
 
-        var refined = PrinterFormMatcher.Refine("tablet", driver, [Server("資料卡", 210, 148)]);
+        var refined = PrinterFormMatcher.Refine("tablet", driver, [Server("資料卡", 210, 150)]);
 
         refined.Match.Should().Be(PrinterFormMatcher.FormMatch.NotFound, "這才是真的沒建，訊息要叫他去建");
     }
@@ -223,7 +223,7 @@ public sealed class PrinterFormMatcherTests
     public void Refine_never_overrides_a_driver_hit()
     {
         // 驅動清單裡有的那張才是真正選得到的——伺服器清單不該有機會推翻它。
-        var driver = PrinterFormMatcher.Match("datacard", [Form("資料卡", 827, 583, kind: 301)]);
+        var driver = PrinterFormMatcher.Match("datacard", [Form("資料卡", 827, 591, kind: 301)]);
         driver.Match.Should().Be(PrinterFormMatcher.FormMatch.Exact);
 
         var refined = PrinterFormMatcher.Refine("datacard", driver, []);

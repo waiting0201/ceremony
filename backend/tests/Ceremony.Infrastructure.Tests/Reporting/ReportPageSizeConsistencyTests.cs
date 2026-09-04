@@ -57,7 +57,7 @@ public sealed class ReportPageSizeConsistencyTests
     }
 
     [Theory]
-    [InlineData("datacard", "210000x148000")]
+    [InlineData("datacard", "210000x150000")]
     [InlineData("tablet", "115000x255000")]
     [InlineData("text", "365000x262000")]
     public void Header_value_is_microns(string reportType, string expected)

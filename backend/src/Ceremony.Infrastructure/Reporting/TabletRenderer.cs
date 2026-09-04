@@ -104,8 +104,11 @@ public sealed class TabletRenderer
                     // （Top 6.1 → 6.3）。兩字相對距離 2.0cm 不變；右字含 GlobalShiftX 後右緣
                     // 6.4-0.25+0.7=6.85cm，仍在頁寬 11.5cm 內。
                     // 2026-08-08 使用者指定：該格 ≥2 字時上移 0.2cm（見 HallTopOf）。兩格各自判斷。
-                    DrawText(layers, HallTopOf(data.HallNameSecond) - marginCompensation, 4.4, 0.7, 1.3825, 0.6 * PointsPerCm, data.HallNameSecond, vMiddle: true);
-                    DrawText(layers, HallTopOf(data.HallNameFirst) - marginCompensation, 6.4, 0.7, 1.3825, 0.6 * PointsPerCm, data.HallNameFirst, vMiddle: true);
+                    // 2026-09-04 客訴：堂號再右移 0.1cm（Left 4.4/6.4 → 4.5/6.5，累計自 RDLC +0.6）。
+                    // 兩格相對距離 2.0cm 不變；右格含 GlobalShiftX 後右緣 6.5−0.25+0.7＝6.95cm，
+                    // 仍在頁寬 11.5cm 內。Top 不動。
+                    DrawText(layers, HallTopOf(data.HallNameSecond) - marginCompensation, HallLeftSecond, 0.7, 1.3825, 0.6 * PointsPerCm, data.HallNameSecond, vMiddle: true);
+                    DrawText(layers, HallTopOf(data.HallNameFirst) - marginCompensation, HallLeftFirst, 0.7, 1.3825, 0.6 * PointsPerCm, data.HallNameFirst, vMiddle: true);
 
                     DrawDeadNames(layers, data, paraPt);
                     DrawLivingNames(layers, data);
@@ -121,6 +124,11 @@ public sealed class TabletRenderer
     }
 
     /// <summary>堂號單字格的 Top（1.3825cm 高格內 vMiddle 置中）。</summary>
+    // 堂號兩格 Left。沿革：RDLC 3.9/5.9 →（2026-08-06 客訴右移 0.5）4.4/6.4 →
+    // （2026-09-04 客訴右移 0.1）4.5/6.5。兩格相對距離恆 2.0cm，要整體平移只動這兩個常數。
+    internal const double HallLeftSecond = 4.5;
+    internal const double HallLeftFirst = 6.5;
+
     private const double HallNameTop = 6.3;
 
     /// <summary>
@@ -221,8 +229,29 @@ public sealed class TabletRenderer
     /// </remarks>
     internal const double DeadTextBottom = DeadMatrixTop + DeadMatrixHeight; // 13.1946
 
+    /// <summary>
+    /// 2026-09-04 客訴：往者 1 位／2 位整體**下移 0.1cm**（3+ 位矩陣不動）。
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ 下界 <see cref="DeadTextBottom"/> **不跟著下移**——那條線是 2026-08-06「往者壓到預印靈位」
+    /// 客訴的修正結果，距「靈」上緣只剩 0.18cm，整塊下移會把餘裕吃掉一半以上。
+    /// 因此這裡是「起點下移、下界不動 ⇒ 可用高少 0.1cm」：一般 3~4 字姓名（0.8cm 字級用 2.4~3.2cm，
+    /// 可用高 5.5cm）逐位元只是往下 0.1cm；只有 7 字素以上會因為可用高變小而多縮一級字。
+    /// 這與 2026-08-08 陽上 1/2 位「整塊下移、可用高不變」的處理**刻意不同**——陽上下面沒有預印字。
+    /// </remarks>
+    internal const double DeadFewShiftY = 0.1;
+
+    /// <summary>2026-09-04 客訴：往者**只有 1 位**時再右移 0.1cm（2 位與 3+ 位矩陣不同步）。</summary>
+    /// <remarks>
+    /// 邊界複核（最大字級 0.8cm、含 <see cref="GlobalShiftX"/>）：中心線 5.735+0.1＝5.835，
+    /// 右緣 5.835+0.4−0.25＝5.985 &lt; 窗框內緣 7.163 ✅、左緣 5.835−0.4−0.25＝5.185 &gt; 4.191 ✅。
+    /// 刻意不動 <see cref="DeadCenterX"/>：那個常數是 1/2/3+ 位共用的，改它會把 2 位與矩陣一起帶走。
+    /// </remarks>
+    internal const double DeadOneShiftX = 0.1;
+
     /// <summary>1 位／2 位往者的可用高（3+ 位走 <see cref="DeadMatrixHeight"/>，起點低 0.2cm）。</summary>
-    private const double DeadGapHeight = DeadTextBottom - DeadGapTop;        // 5.6
+    /// <remarks>起點下移 <see cref="DeadFewShiftY"/> 而下界不動 ⇒ 可用高同步扣掉那 0.1cm。</remarks>
+    private const double DeadGapHeight = DeadTextBottom - DeadGapTop - DeadFewShiftY;   // 5.5
 
     // 2026-07-17 使用者指定（reference/薦牌.jpg 手寫量測）：3+ 位亡者的 2×3 矩陣改在
     // 「故」下緣 +0.2cm 起、寬 2.8cm × 高 5.4cm 的方框內排（框底 13.1946＝現在的 DeadTextBottom，
@@ -262,7 +291,9 @@ public sealed class TabletRenderer
                 var avail = DeadGapHeight;
                 var f = VerticalText.GroupFontPt(paraPt, (d[0], avail));
                 var fontCm = f / PointsPerCm;
-                DrawText(layers, DeadGapTop - marginCompensation, DeadCenterX - fontCm / 2, 0.8, avail, f, d[0], vertical: true);
+                // 2026-09-04 客訴：下移 DeadFewShiftY、右移 DeadOneShiftX（只有 1 位這一支）。
+                DrawText(layers, DeadGapTop + DeadFewShiftY - marginCompensation,
+                    DeadCenterX + DeadOneShiftX - fontCm / 2, 0.8, avail, f, d[0], vertical: true);
                 break;
             }
 
@@ -282,8 +313,9 @@ public sealed class TabletRenderer
                 var fontCm = f / PointsPerCm;
                 var rightX = DeadCenterX + DeadColumnGap / 2;
                 var leftX = DeadCenterX - DeadColumnGap / 2 - fontCm;
-                DrawText(layers, DeadGapTop, rightX, 0.8, avail, f, d[0], vertical: true);
-                DrawText(layers, DeadGapTop, leftX, 0.8, avail, f, d[1], vertical: true);
+                // 2026-09-04 客訴：2 位只下移 DeadFewShiftY，**不**跟著 1 位右移（使用者只指定下移）。
+                DrawText(layers, DeadGapTop + DeadFewShiftY, rightX, 0.8, avail, f, d[0], vertical: true);
+                DrawText(layers, DeadGapTop + DeadFewShiftY, leftX, 0.8, avail, f, d[1], vertical: true);
                 break;
             }
 

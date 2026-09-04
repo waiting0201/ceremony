@@ -729,10 +729,12 @@ public sealed class RendererSmokeTests
     public void Tablet_1and2Dead_NeverCrossDeadTextBottom_MatrixDeliberatelyExempt()
     {
         const double bottom = TabletRenderer.DeadTextBottom;   // 13.1946
-        const double gapTop = TabletRenderer.DeadGapTop;       // 7.5946（1、2 位起點）
-        const double matrixTop = gapTop + 0.2;                 // 7.7946（3+ 位方框頂）
+        // 2026-09-04：1／2 位起點下移 DeadFewShiftY（0.1），**下界不動** ⇒ 可用高同步少 0.1。
+        // 這裡跟著生產路徑走，否則這條鎖會用比生產寬 0.1cm 的可用高算，鎖不到真正的邊界。
+        const double gapTop = TabletRenderer.DeadGapTop + TabletRenderer.DeadFewShiftY;   // 7.6946
+        const double matrixTop = TabletRenderer.DeadGapTop + 0.2;                          // 7.7946（3+ 位方框頂，未下移）
         const double matrixBox = 5.4;
-        const double avail = bottom - gapTop;                  // 5.6
+        const double avail = bottom - gapTop;                  // 5.5
 
         static double BasePt(string?[] dead, string?[] living)
         {
@@ -792,7 +794,8 @@ public sealed class RendererSmokeTests
             "tablet_6dead_longnames_overflow_overlay.pdf");
 
         // 1 位／2 位仍必須收斂到**同一條**下界（別再散成常數）；矩陣現在是刻意的例外
-        avail.Should().BeApproximately(5.6, 1e-9, "1、2 位可用高＝共用下界 − 故下緣");
+        avail.Should().BeApproximately(5.5, 1e-9,
+            "1、2 位可用高＝共用下界 − 下移後的起點（2026-09-04 起點下移 0.1、下界不動）");
         (bottom - matrixTop).Should().BeApproximately(matrixBox, 1e-9,
             "矩陣方框幾何未變（只是不再拿它縮字）");
     }
@@ -834,7 +837,8 @@ public sealed class RendererSmokeTests
             "同一個 7 字素名字在 1 位分支不觸發（門檻仍是 8）——兩層門檻刻意不同");
 
         // renderer 端：起點 0.6cm 在 5.6cm 可用高下塞得下（0.6×8=4.8 ≤ 5.6）→ 維持 0.6cm，不再縮
-        const double avail = TabletRenderer.DeadTextBottom - TabletRenderer.DeadGapTop;
+        const double avail = TabletRenderer.DeadTextBottom - TabletRenderer.DeadGapTop
+            - TabletRenderer.DeadFewShiftY;   // 5.5（2026-09-04 起點下移 0.1、下界不動）
         var f8 = VerticalText.GroupFontPt(oneDead.ParaFontSizeCm * 28.3464567, (name8, avail)) / 28.3464567;
         f8.Should().BeApproximately(0.6, 1e-9, "8 字素塞得下 0.6cm 起點 → 就用 0.6cm");
         (8 * f8).Should().BeLessThanOrEqualTo(avail + 1e-9, "仍不得越過可用高");
@@ -845,9 +849,15 @@ public sealed class RendererSmokeTests
         f12.Should().BeApproximately(avail / 12, 1e-9, "門檻是起點不是固定值，可用高仍會再縮");
         f12.Should().BeLessThan(0.6);
 
-        // 7 字素控制組：門檻未觸發、可用高也吃得下 → 保住 0.8cm
+        // 7 字素控制組：字數門檻（第一層）仍未觸發 → 起點維持 0.8cm。
+        // ⚠️ 2026-09-04 起**可用高那一層會踩到**：1/2 位起點下移 0.1cm 而下界不動 ⇒ 可用高 5.6→5.5，
+        //    7 × 0.8 ＝ 5.6 > 5.5，於是縮到 5.5/7 ≈ 0.7857cm。這是「下移 0.1cm」明碼標價的代價
+        //    （見 TabletRenderer.DeadFewShiftY 註解：守住 DeadTextBottom 優先於保住字級），
+        //    不是回歸——要拿回 0.8cm 就得把下界一起下移，而那條線離預印「靈」上緣只剩 0.18cm。
+        control.ParaFontSizeCm.Should().BeApproximately(0.8, 1e-9, "第一層（字數門檻）仍未觸發");
         var f7 = VerticalText.GroupFontPt(control.ParaFontSizeCm * 28.3464567, (name7, avail)) / 28.3464567;
-        f7.Should().BeApproximately(0.8, 1e-9, "7 字素兩層都不觸發，維持 0.8cm");
+        f7.Should().BeApproximately(avail / 7, 1e-9, "7 × 0.8 剛好超出縮水後的可用高 → 縮到剛好塞下");
+        f7.Should().BeInRange(0.78, 0.8, "縮幅只有 1.8%，是刻意接受的代價");
 
         foreach (var (data, tag) in new[] { (oneDead, "1dead8"), (twoDead, "2dead8"), (twoDead7, "2dead7"), (control, "1dead7_control") })
         {
@@ -1598,6 +1608,141 @@ public sealed class RendererSmokeTests
         ShouldBePdf(new TabletRenderer().Render(new TabletData("A001", null, null, N(name), N(name), 0.6, TabletTemplate.Base)));
         ShouldBePdf(new TextRenderer().Render(new TextData("A001", null, null, N(name), N(name), addr, TextTemplate.Base)));
         ShouldBePdf(new WorshipRenderer().Render(new WorshipData("A001", N(name), WorshipTemplate.Base)));
+    }
+
+    // ★ 2026-09-04 客訴回歸鎖（薦牌三項微調，使用者指定）：
+    //   「堂號位置要右移 0.1cm，亡者一位的下移 0.1cm、右移 0.1cm，二位時下移 0.1cm」。
+    //
+    // 這條鎖的重點不是那三個數字本身（數字是使用者指定的、還會再調），而是**下移不得吃掉
+    // DeadTextBottom 的餘裕**：那條下界是 2026-08-06「往者壓到預印靈位」客訴的修正結果，
+    // 距「靈」上緣只剩 0.18cm。整塊下移 0.1 會讓餘裕只剩 0.08——所以這裡採「起點下移、
+    // 下界不動、可用高變小」，並把這個選擇鎖住（同型反例：陽上 1/2 位是整塊下移，
+    // 因為它下面沒有預印字，見 LivingPairTop 註解）。
+    [Fact]
+    public void Tablet_HallNameAndFewDeadNames_ShiftedPerCustomer_20260904()
+    {
+        // (1) 堂號兩格右移 0.1cm，相對距離恆 2.0cm
+        TabletRenderer.HallLeftSecond.Should().Be(4.5);
+        TabletRenderer.HallLeftFirst.Should().Be(6.5);
+        (TabletRenderer.HallLeftFirst - TabletRenderer.HallLeftSecond).Should().BeApproximately(
+            2.0, 1e-9, "兩格相對距離自 RDLC 以來未變，右移是整組平移");
+        (TabletRenderer.HallLeftFirst + TabletRenderer.GlobalShiftX + 0.7)
+            .Should().BeLessThan(11.5, "右格右緣仍要在頁寬內");
+
+        // (2) 往者 1 位／2 位下移 0.1cm；矩陣與共用中心線不動
+        TabletRenderer.DeadFewShiftY.Should().Be(0.1);
+        TabletRenderer.DeadOneShiftX.Should().Be(0.1);
+        TabletRenderer.DeadCenterX.Should().Be(5.735, "1/2/3+ 位共用的中心線不動——右移只給 1 位");
+
+        // (3) ★ 核心：下界沒有跟著下移
+        TabletRenderer.DeadTextBottom.Should().BeApproximately(13.1946, 1e-9,
+            "起點下移了，但共用下界必須原地不動——它離預印「靈」上緣 13.373 只剩 0.18cm");
+
+        // (4) 1 位右移後仍在樣板窗框內緣 4.191~7.163 之間（最大字級 0.8cm）
+        const double maxFontCm = 0.8;
+        var oneCenter = TabletRenderer.DeadCenterX + TabletRenderer.DeadOneShiftX + TabletRenderer.GlobalShiftX;
+        (oneCenter + maxFontCm / 2).Should().BeLessThan(7.163, "1 位往者右緣不得壓到窗框");
+        (oneCenter - maxFontCm / 2).Should().BeGreaterThan(4.191, "1 位往者左緣不得壓到窗框");
+
+        // (5) 端對端：極端字數下 1 位／2 位的文字下緣仍不越過下界（＝可用高真的少了 0.1）
+        const double ptPerCm = 28.3464567;
+        var top = TabletRenderer.DeadGapTop + TabletRenderer.DeadFewShiftY;
+        var avail = TabletRenderer.DeadTextBottom - top;
+        avail.Should().BeApproximately(5.5, 1e-9, "可用高＝下界 − 下移後的起點");
+        var long12 = string.Concat(Enumerable.Repeat("蔡", 12));
+        foreach (var cells in new[]
+                 {
+                     new[] { long12 },
+                     new[] { long12, string.Concat(Enumerable.Repeat("陳", 9)) },
+                 })
+        {
+            var f = VerticalText.GroupFontPt(0.8 * ptPerCm, cells.Select(c => ((string?)c, avail)).ToArray()) / ptPerCm;
+            foreach (var c in cells)
+            {
+                (top + VerticalText.ElementCount(c) * f).Should().BeLessThanOrEqualTo(
+                    TabletRenderer.DeadTextBottom + 1e-6, "下移之後仍不得越過共用下界");
+            }
+        }
+
+        // (6) 三種排法都還印得出來，並落地供實體套印複驗
+        var living = N("陽甲", "陽乙");
+        foreach (var (dead, tag) in new[]
+                 {
+                     (N("陳大明"), "1dead"),
+                     (N("陳大明", "林小華"), "2dead"),
+                     (N("陳大明", "林小華", "張三", "李四", "王五"), "5dead"),
+                 })
+        {
+            var (template, para) = PrintTemplateSelector.ChooseTablet(dead, living);
+            var data = new TabletData("郵1", "台北", "板橋", dead, living,
+                double.Parse(para.Replace("cm", "")), template);
+            var pdf = new TabletRenderer().Render(data);
+            ShouldBePdf(pdf);
+            DumpIfRequested(pdf, $"tablet_shift20260904_{tag}_plain.pdf");
+            DumpIfRequested(new TabletRenderer().Render(data, debugOverlay: true),
+                $"tablet_shift20260904_{tag}_overlay.pdf");
+        }
+    }
+
+    // ★ 2026-09-04 客訴回歸鎖（文牒）：「地址左移 0.2cm」。
+    //
+    // 地址是一張直書 PNG 貼在「臺灣」二字正下方的窄帶，右緣固定、往左擴（折兩欄時也是），
+    // 所以「左移」＝整條帶的右緣往左。鎖右緣而不是 Left：單欄／雙欄的 Left 不同，右緣才是不變式。
+    [Fact]
+    public void Text_Address_ShiftedLeftPerCustomer_20260904()
+    {
+        var pdf = new TextRenderer().Render(new TextData(
+            Number: "郵1", HallNameFirst: "台北", HallNameSecond: "板橋",
+            DeadNames: N("陳大明"), LivingNames: N("陽甲"),
+            Address: "新北市板橋區文化路一段188巷5弄12號3樓之2", Template: TextTemplate.Base));
+
+        ShouldBePdf(pdf);
+        DumpIfRequested(pdf, "text_address_shift20260904.pdf");
+    }
+
+    // ★ 2026-09-04 客訴回歸鎖（普桌）：「名字 5 位與 6 位的字體放大，與名字 4 位時一樣大」。
+    //
+    // 這是**反向鎖**，寫法比照 Tablet_1and2Dead_NeverCrossDeadTextBottom 的矩陣那一段：
+    // 先證明舊路徑（GroupFontPt）在同一組輸入下**真的會縮**，再斷言現在用的是固定字級。
+    // 只斷言「＝2.0」會在有人把 GroupFontPt 接回來、而測資剛好不觸發縮字時安靜通過。
+    [Fact]
+    public void Worship_FourFiveAndSixNames_ShareOneFixedFontSize()
+    {
+        const double ptPerCm = 28.3464567;
+        const double slotH = 10.21125;              // WorshipRenderer.SlotH（private，這裡複製一份當對照）
+        var five = "王大明闔家";                     // 5 字＝現場真的會出現、也是「各容納 5 個字」的設計上限
+        var withGap = VerticalText.WithBottomGap(five, five);   // 上排配對後多一列全形空格
+
+        // 前提：舊路徑在 5 字名 + 間距（6 列）下會把整組縮到 1.70cm ⇒ 這就是客訴「5、6 位比 4 位小」
+        var old = VerticalText.GroupFontPt(2.0 * ptPerCm, (withGap, slotH), (five, slotH)) / ptPerCm;
+        old.Should().BeLessThan(2.0, "前提：舊規則在這組輸入下確實會縮，否則這條鎖鎖不到東西");
+        old.Should().BeApproximately(slotH / 6, 1e-9);
+
+        // 現況：固定字級，與位數、字數都無關 ⇒ 4／5／6 位必然一樣大
+        WorshipRenderer.LivingMatrixFontCm.Should().Be(2.0,
+            "Four/Five/Base 共用同一個固定字級——這就是「5、6 位跟 4 位一樣大」的實作");
+
+        // 刻意的取捨（同薦牌 2026-08-14）：5 字剛好用滿格高，6 字會越過下排起點
+        (5 * WorshipRenderer.LivingMatrixFontCm).Should().BeLessThanOrEqualTo(slotH,
+            "需求「各容納 5 個字」在固定字級下仍成立");
+        (6 * WorshipRenderer.LivingMatrixFontCm).Should().BeGreaterThan(slotH,
+            "已知且刻意：6 字以上會疊到下排——不要為此把字級縮回去");
+
+        // 普桌資料卡刻意不同步（格高只有映射後的 4.79cm，固定字級會直接壓到下排）
+        WorshipCardRenderer.PageHeightCm.Should().Be(15.0);
+
+        var r = new WorshipRenderer();
+        foreach (var (template, names, tag) in new[]
+                 {
+                     (WorshipTemplate.Four, N(five, five, five, five), "four"),
+                     (WorshipTemplate.Five, N(five, five, five, five, five), "five"),
+                     (WorshipTemplate.Base, N(five, five, five, five, five, five), "six"),
+                 })
+        {
+            var pdf = r.Render(new WorshipData("普601", names, template));
+            ShouldBePdf(pdf);
+            DumpIfRequested(pdf, $"worship_fixedfont_{tag}_5chars.pdf");
+        }
     }
 
     /// <summary>

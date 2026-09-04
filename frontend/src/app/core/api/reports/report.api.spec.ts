@@ -32,7 +32,7 @@ describe('ReportApi', () => {
     const req = httpMock.expectOne((r) => r.url === `${BASE}/datacard`);
     req.flush(new Blob(['%PDF-'], { type: 'application/pdf' }), {
       headers: {
-        'X-Report-Page-Size': '210000x148000',
+        'X-Report-Page-Size': '210000x150000',
         'Content-Disposition': 'attachment; filename="datacard-1.pdf"',
       },
     });

@@ -28,6 +28,10 @@ public sealed class WorshipRenderer
 
     // RDLC 姓名格高（cm）。2cm 字變體（Base/Four/Five）與 3cm 字變體（One/Two/Three）各自的格高。
     private const double SlotH = 10.21125;      // 2×3 矩陣 / 2×2 / 上2下3 的每格高
+
+    /// <summary>4~6 位陽上（Four/Five/Base）的**固定**字級（cm）——不因字數縮小，見 DrawLivingNames。</summary>
+    /// <remarks>要整組調大小只動這一個常數；<see cref="SlotH"/> 自此只剩「格高／欄位語意」，不再節制字級。</remarks>
+    internal const double LivingMatrixFontCm = 2.0;
     private const double OneColH = 18.65146;    // One 與 Three 主欄（單欄長格）
     private const double TwoColH = 17.56667;    // Two 雙欄
     private const double ThreeLowerH = 10.95208; // Three 下排兩格
@@ -66,11 +70,37 @@ public sealed class WorshipRenderer
         }).GeneratePdf();
     }
 
+    /// <summary>
+    /// 陽上姓名 6 變體。1~3 位（3cm 字）仍會依格高縮字；**4~6 位（2cm 字）字級固定不縮**。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 2026-09-04 客訴「普桌名字 5 位與 6 位的字體放大，與 4 位時一樣大」。根因：Four/Five/Base
+    /// 三個變體本來都走 <see cref="VerticalText.GroupFontPt"/>，字級 ＝ min(2cm, 格高 <see cref="SlotH"/>
+    /// 10.21125 ÷ 最長那欄的列數)，而**整組共用同一個字級**。列數 ≤5 時（4 字名＋1 格間距）
+    /// 10.21125/5 ＝ 2.04cm 仍 ≥ 2cm ⇒ 不縮；一旦有人是 5 字名（＋間距＝6 列）就掉到 1.70cm，
+    /// **整組一起變小**。位數越多越容易踩到那一個長名字，所以現場看到的就是「5、6 位比 4 位小」。
+    /// </para>
+    /// <para>
+    /// 處置與薦牌往者 2026-08-14 那次同型（<see cref="VerticalText.MatrixLayoutNoShrink"/> 的理由）：
+    /// 2cm 的三個變體一律固定字級。**Four 一起固定**是刻意的——只改 5/6 位會讓「4 位遇到長名字時
+    /// 反而比 5 位小」，與使用者要的「都一樣大」相反。1~3 位（3cm 字、格高不同）不在本次範圍。
+    /// </para>
+    /// <para>
+    /// ⚠️ 代價（同薦牌，已量化，**不要比照修正回去**）：字級不再受格高節制。
+    /// 5 字名恰好用滿 5×2＝10cm &lt; 格高 10.21125 ⇒ 需求「各容納 5 個字」完整成立；
+    /// 6 字以上會越過下排起點 17.69931 疊到下排姓名上。<see cref="VerticalText.WithBottomGap"/>
+    /// 補的那一列是**空白**，不影響 5 字的實際墨跡。
+    /// </para>
+    /// <para>
+    /// ⚠️ 普桌資料卡（<c>WorshipCardRenderer</c>）**刻意不同步**：它的格高是仿射映射後的 4.79cm，
+    /// 固定字級在 6 列時會直接壓到下排；本輪客訴也只針對普桌（現場回報資料卡兩張都沒問題）。
+    /// </para>
+    /// </remarks>
     private static void DrawLivingNames(LayersDescriptor layers, WorshipData data)
     {
         var l = data.LivingNames;
         var pt3 = 3.0 * PointsPerCm;
-        var pt2 = 2.0 * PointsPerCm;
 
         switch (data.Template)
         {
@@ -101,7 +131,7 @@ public sealed class WorshipRenderer
                 // 2×2：上排右①左②、下排右③左④（同欄配對 0↔2、1↔3）
                 var n0 = VerticalText.WithBottomGap(l[0], l[2]);
                 var n1 = VerticalText.WithBottomGap(l[1], l[3]);
-                var f = VerticalText.GroupFontPt(pt2, (n0, SlotH), (n1, SlotH), (l[2], SlotH), (l[3], SlotH));
+                var f = LivingMatrixFontCm * PointsPerCm;   // 2026-09-04：固定不縮，見 DrawLivingNames 註解
                 DrawName(layers, 7.31167, 10.4575, f, n0);
                 DrawName(layers, 7.31167, 7.26334, f, n1);
                 DrawName(layers, 17.69931, 10.4575, f, l[2]);
@@ -114,8 +144,7 @@ public sealed class WorshipRenderer
                 // （① 10.14–12.34 疊 ③ 11.08–13.28 與 ④ 8.86–11.06；② 7.58–9.78 疊 ⑤ 6.63–8.83 與 ④）
                 var n0 = VerticalText.WithBottomGap(l[0], FirstPresent(l[2], l[3]));
                 var n1 = VerticalText.WithBottomGap(l[1], FirstPresent(l[4], l[3]));
-                var f = VerticalText.GroupFontPt(pt2,
-                    (n0, SlotH), (n1, SlotH), (l[2], SlotH), (l[3], SlotH), (l[4], SlotH));
+                var f = LivingMatrixFontCm * PointsPerCm;   // 2026-09-04：固定不縮，見 DrawLivingNames 註解
                 DrawName(layers, 7.31167, 10.14, f, n0);
                 DrawName(layers, 7.31167, 7.5848, f, n1);
                 DrawName(layers, 17.69931, 11.07715, f, l[2]);
@@ -131,9 +160,7 @@ public sealed class WorshipRenderer
                 var n0 = VerticalText.WithBottomGap(l[0], l[3]);
                 var n1 = VerticalText.WithBottomGap(l[1], l[4]);
                 var n2 = VerticalText.WithBottomGap(l[2], l[5]);
-                var f = VerticalText.GroupFontPt(pt2,
-                    (n0, SlotH), (n1, SlotH), (n2, SlotH),
-                    (l[3], SlotH), (l[4], SlotH), (l[5], SlotH));
+                var f = LivingMatrixFontCm * PointsPerCm;   // 2026-09-04：固定不縮，見 DrawLivingNames 註解
                 DrawName(layers, 7.31167, 11.7321, f, n0);
                 DrawName(layers, 7.31167, 9.46794, f, n1);
                 DrawName(layers, 7.31167, 7.26794, f, n2);

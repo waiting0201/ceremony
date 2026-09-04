@@ -27,7 +27,13 @@ public sealed class WorshipCardRenderer
     private const string FontFamily = "BiauKai";            // macOS 內建；Windows 為 "DFKai-SB"
     private const double PointsPerCm = 28.3464567;
     internal const double PageWidthCm = 21.0;
-    internal const double PageHeightCm = 14.8;
+
+    // 2026-09-04：同 DataCardRenderer.PageHeightCm，實體卡紙 210×150mm（見該處註解）。
+    // 座標未動（仿射映射的錨值 CardGourdTop/CardAxisX 都是從紙左上角量的）。
+    internal const double PageHeightCm = 15.0;
+
+    /// <summary>debugOverlay 疊圖用：樣板照片的掃描高（同 <c>DataCardRenderer</c>，見該處註解）。</summary>
+    private const double TemplateScanHeightCm = 14.8;
 
     // ── 葫蘆墨跡仿射映射（positions §20）──
     // 普桌 A4 葫蘆墨跡（worship2.png ink bbox，fit-by-height 28.88438cm/976px 換算）：
@@ -108,7 +114,7 @@ public sealed class WorshipCardRenderer
                             .TranslateX(0, Unit.Centimetre)
                             .TranslateY(0, Unit.Centimetre)
                             .Width((float)PageWidthCm, Unit.Centimetre)
-                            .Height((float)PageHeightCm, Unit.Centimetre)
+                            .Height((float)TemplateScanHeightCm, Unit.Centimetre)
                             .Image(TemplateImage).FitUnproportionally();
                     }
 

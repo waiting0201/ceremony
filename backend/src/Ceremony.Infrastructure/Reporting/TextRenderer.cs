@@ -187,7 +187,10 @@ public sealed class TextRenderer
                         var bandW = (SkiaImageHelpers.AddressColumns(data.Address) == 1
                             ? SkiaImageHelpers.AddressColWidthPx
                             : SkiaImageHelpers.AddressColWidthPx * 2 + SkiaImageHelpers.AddressColGapPx) * pxToCm;
-                        const double bandRight = 25.9 + 0.75; // 2026-07-21 客訴右移 0.5cm（單欄時 Left = 25.9）
+                        // 2026-09-04 客訴：地址左移 0.2cm（單欄 Left 25.9→25.7）。左移是**遠離**頁右緣、
+                        // 也遠離 07-21 為「置中於預印臺灣二字」而右移的那 0.5cm 的上限側，不必回收該次調整。
+                        // 折兩欄時整條帶一起左移（右緣恆定的語意不變，只是那條線從 26.65 移到 26.45）。
+                        const double bandRight = 25.7 + 0.75; // 2026-07-21 右移 0.5cm 後，09-04 再左移 0.2cm
 
                         layers.Layer()
                             .TranslateX((float)(bandRight - bandW), Unit.Centimetre)

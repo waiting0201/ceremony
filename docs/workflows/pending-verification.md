@@ -26,14 +26,17 @@ last_updated: 2026-09-02 (**B21 改寫：從「捲到底會不會自己載」變
 
 ## A. 實體套印（需預印格式紙 + 該台印表機）
 
-樣張已在 **HEAD（v2.5.0）** 重產於 `reference/output/verify-v2.5.0/`（`reference/` 全數 gitignore，不進 repo）。
+樣張已在 **HEAD（v2.7.1）** 重產於 `reference/output/verify-v2.7.1/`（`reference/` 全數 gitignore，不進 repo）。
+A11~A14 的樣張只在這一份裡有；A1~A10 的檔名不變，同一份就能一起看。
 重產指令：
 
 ```bash
-D=reference/output/verify-v2.5.0
+D=reference/output/verify-v2.7.1
 rm -rf $D && mkdir -p $D
 CEREMONY_PDF_DUMP=$(pwd)/$D dotnet test backend/tests/Ceremony.Infrastructure.Tests
 ```
+
+> ⚠️ 下表 A1~A10 的「樣張」欄仍寫 `verify-v2.5.0/`，那是**檔名**不是路徑——請一律用上面那份 v2.7.1。
 
 > ⚠️ `reference/output/` 下**沒有** `verify-` 前綴的那 153 個舊檔是 **2026-08-06** 產的，早於 08-08 / 08-14 / 08-17 三輪座標改動 —— **不要拿來對位**。
 
@@ -50,7 +53,11 @@ CEREMONY_PDF_DUMP=$(pwd)/$D dotnet test backend/tests/Ceremony.Infrastructure.Te
 | A7 | 薦牌 3~6 位不縮字 | v2.4.9 | `tablet_5dead_5living_plain.pdf`<br>`tablet_6dead_longnames_overflow.pdf` | 5 位典型姓名應與改動前**完全一樣**；6 位長名那張⚠️見下方 |
 | A8 | 薦牌陽上 1／2 位位置微調 | **v2.4.5** | `tablet_debug_overlay_OneOne.pdf` | 左移 0.1／下移 0.2 後是否落在窗框內 |
 | A9 | 薦牌堂號多字格上移 | **v2.4.5** | `tablet_hallname_4chars.pdf` | 與 A2 是**同一個問題的兩張報表**；補償量刻意相同，兩張應該一致 |
-| A10 | 薦牌往者長名字級（≥8 字素 → 0.6cm 起點） | **v2.4.5** | `tablet_autoshrink_1dead8.pdf`<br>`tablet_autoshrink_2dead7.pdf`<br>`tablet_autoshrink_2dead8.pdf`<br>對照組 `tablet_autoshrink_1dead7_control.pdf` | 長名不可壓到預印「靈」字；對照組（7 字）應維持大字級 |
+| A10 | 薦牌往者長名字級（≥8 字素 → 0.6cm 起點） | **v2.4.5** | `tablet_autoshrink_1dead8.pdf`<br>`tablet_autoshrink_2dead7.pdf`<br>`tablet_autoshrink_2dead8.pdf`<br>對照組 `tablet_autoshrink_1dead7_control.pdf` | 長名不可壓到預印「靈」字；對照組（7 字）應維持大字級。⚠️ **2026-09-04 起對照組會比以前小一點點**（0.8 → 0.7857cm），見 A12 |
+| A11 | **資料卡／普桌資料卡改 21×15cm** | **v2.7.1** | `datacard_*_plain.pdf`<br>`worshipcard_*_plain.pdf` | 這兩張是**現場說已經沒問題**的，所以要看的是「改了紙張尺寸之後**有沒有跑掉**」——欄位落點應與上一版**完全相同**（座標一行未動，只有頁尾多 2mm）。同時確認自動選紙終於命中：診斷紀錄 `formResult` 應為 `exact`（先確認驅動裡那兩張表單已改成 150mm） |
+| A12 | **薦牌堂號右移 0.1、往者 1 位下移+右移 0.1、2 位下移 0.1** | **v2.7.1** | `tablet_shift20260904_1dead_plain.pdf`<br>`tablet_shift20260904_2dead_plain.pdf`<br>`tablet_shift20260904_5dead_plain.pdf`（各附 `_overlay`） | 三處位移是否到位；5dead 那張是**對照組**（3+ 位矩陣刻意不動，應與上一版逐位元相同）。⚠️ 7 字素以上的 1 位往者字會**小 1.8%**（0.8→0.7857cm）——那是「守住預印靈位那條線」換來的，見下方「不要當成 bug」第 3 點 |
+| A13 | **文牒地址左移 0.2cm** | **v2.7.1** | `text_address_shift20260904.pdf` | 地址那條直書帶整體左移 0.2cm，仍在預印「臺灣」下方、不壓到左邊預印字 |
+| A14 | **普桌 4~6 位字級固定 2cm** | **v2.7.1** | `worship_fixedfont_four_5chars.pdf`<br>`worship_fixedfont_five_5chars.pdf`<br>`worship_fixedfont_six_5chars.pdf` | 三張的字**必須一樣大**（這就是客訴要的）。測資刻意用 5 字姓名——舊版就是這種資料會把整組縮小。⚠️ 6 字以上姓名會疊到下排，見下方「不要當成 bug」第 4 點 |
 
 ### ⚠️ 不要當成 bug 回報的兩處
 
@@ -58,6 +65,8 @@ CEREMONY_PDF_DUMP=$(pwd)/$D dotnet test backend/tests/Ceremony.Infrastructure.Te
 
 1. **薦牌 6 位 × 5 字姓名會越過「靈」上緣約 1.0cm**（A7）、**資料卡同款約 0.90cm**（A3）。這是 2026-08-14／08-17「往者不管幾位都不縮字」的直接代價，在「保留溢出防線」與「完全不縮」之間**明確選了後者**。典型 3~4 字姓名不受影響。若現在改變主意要收回，那是新決策、不是修 bug。
 2. **文牒與薦牌的堂號 ≥2 字只上移 0.2cm，不是幾何上該補的 0.3cm**（A2／A9）。沿用 v2.4.5 客戶認可過的值。看起來仍略低於格中心是預期的。
+3. **薦牌 1／2 位往者裡「7 字素以上」那種格子，字會比上一版小 1.8%**（A12）。2026-09-04 的「下移 0.1cm」刻意**沒有**把下界 `DeadTextBottom` 一起下移——那條線離預印「靈」上緣只剩 0.18cm。可用高因此從 5.6 變 5.5，長名字就得多縮一點。典型 3~4 字姓名只是整體往下 0.1cm，字級完全不變。
+4. **普桌 6 字以上的姓名會疊到下排**（A14）。字級固定 2cm 之後就沒有東西在節制它了，這與薦牌 2026-08-14 是同一種取捨。設計容量是「各容納 5 個字」（5×2cm ＝ 10cm，剛好塞進 10.21cm 的格）。
 
 ## B. Windows 實機（macOS 上驗不到，只有單元測試覆蓋）
 

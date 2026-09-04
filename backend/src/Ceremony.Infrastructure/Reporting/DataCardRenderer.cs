@@ -23,7 +23,21 @@ public sealed class DataCardRenderer
     private const string FontFamily = "BiauKai";            // macOS 內建；Windows 為 "DFKai-SB"，需確認部署機字型
     private const double PointsPerCm = 28.3464567;
     internal const double PageWidthCm = 21.0;
-    internal const double PageHeightCm = 14.8;
+
+    // 2026-09-04 現場實測：實體卡紙是 210×150mm，不是 A5 的 210×148。差的那 2mm 讓
+    // PrinterFormMatcher 的 ±0.5mm 比對判成 SizeMismatch → 依決策 9b「尺寸不符就不寫入」
+    // 放棄自動選紙（＝現場回報的「無法自動選紙」）。
+    // ⚠️ 座標**一行未動**：1:1 送印錨定實體紙左上角、所有欄位座標也是從左上角量的，
+    // 頁高變大只是在下緣補足 2mm 空白，每個欄位的實體落點逐位元不變（同 2026-07-05 薦牌
+    // 25.4→25.5 那次的理由）。樣板掃描仍是 148mm，debugOverlay 用 TemplateScanHeightCm。
+    internal const double PageHeightCm = 15.0;
+
+    /// <summary>debugOverlay 疊圖用：樣板照片本身的掃描高（200 DPI 量到 21.0×14.8cm）。</summary>
+    /// <remarks>
+    /// 刻意**不**跟 <see cref="PageHeightCm"/> 一起變成 15.0：疊圖的用途是「照片＝座標系統」，
+    /// 拿 15.0 去拉伸 14.8 的掃描件會讓底圖與座標差 1.35%，反而量不準。
+    /// </remarks>
+    private const double TemplateScanHeightCm = 14.8;
 
     // 2026-07-21 客訴：往者「故◯◯靈位」窗框（含框、故／靈位、框內亡者名）整體右移 0.8cm。
     // 框（DrawTemplate）與框內亡者名（DrawDeadNamesInWindow）共用此位移，右移後相對位置不變。
@@ -88,7 +102,7 @@ public sealed class DataCardRenderer
                             .TranslateX(0, Unit.Centimetre)
                             .TranslateY(0, Unit.Centimetre)
                             .Width((float)PageWidthCm, Unit.Centimetre)
-                            .Height((float)PageHeightCm, Unit.Centimetre)
+                            .Height((float)TemplateScanHeightCm, Unit.Centimetre)
                             .Image(TemplateImage).FitUnproportionally();
                     }
 
