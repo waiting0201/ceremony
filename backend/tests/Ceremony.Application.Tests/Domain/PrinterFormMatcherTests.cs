@@ -9,8 +9,10 @@ namespace Ceremony.Application.Tests.Domain;
 /// <remarks>
 /// 這組測試的核心資產是 <see cref="LegacyForms"/>：它用**舊系統實際寫死的表單尺寸**當 fixture，
 /// 斷言 ±0.5mm 的容差恰好把它們切成 docs/design/infrastructure.md runbook 要求的兩組
-/// （收據／普桌本來就對、資料卡／薦牌／文牒必須重建）。任何人調整容差都會打破這幾筆，
+/// （**只有收據本來就對**、資料卡／薦牌／文牒／普桌必須重建）。任何人調整容差都會打破這幾筆，
 /// 也就必須先讀懂為什麼是 0.5mm。
+/// ⚠️ 2026-09-04：普桌從「本來就對」那一組移到「必須重建」——實體紙確認是 10.5×15cm，
+/// 而舊系統寫死的 827×1165（＝210.06×295.91mm）是 RDLC 的 A4 設計稿尺寸，不是那張紙。
 /// </remarks>
 public sealed class PrinterFormMatcherTests
 {
@@ -53,7 +55,7 @@ public sealed class PrinterFormMatcherTests
         { "receipt", "收據", 827, 1170, PrinterFormMatcher.FormMatch.Exact },            // +0.06 / +0.18
         { "tablet", "薦牌", 453, 1000, PrinterFormMatcher.FormMatch.SizeMismatch },      // +0.06 / −1.00
         { "text", "文牒", 1370, 990, PrinterFormMatcher.FormMatch.SizeMismatch },        // −17.02 / −10.54
-        { "worship", "普桌", 827, 1165, PrinterFormMatcher.FormMatch.Exact },            // +0.06 / −0.09
+        { "worship", "普桌", 827, 1165, PrinterFormMatcher.FormMatch.SizeMismatch },     // +105.06 / +145.91
     };
 
     [Theory]
@@ -177,7 +179,7 @@ public sealed class PrinterFormMatcherTests
         Server("薦牌", 115, 255),
         Server("收據", 210, 297),
         Server("文牒", 365, 262),
-        Server("普桌", 210, 296),
+        Server("普桌", 105, 150),
     ];
 
     [Fact]

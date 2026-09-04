@@ -1,5 +1,6 @@
 using System.Linq;
 using System.Text;
+using Ceremony.Domain.Reports;
 using Ceremony.Domain.Services;
 using Ceremony.Infrastructure.Reporting;
 using FluentAssertions;
@@ -1721,6 +1722,9 @@ public sealed class RendererSmokeTests
         // 現況：固定字級，與位數、字數都無關 ⇒ 4／5／6 位必然一樣大
         WorshipRenderer.LivingMatrixFontCm.Should().Be(2.0,
             "Four/Five/Base 共用同一個固定字級——這就是「5、6 位跟 4 位一樣大」的實作");
+        // ⚠️ 2.0 是**設計座標（A4）**的字級；實體紙上是 2.0 × Scale ＝ 1.0cm（2026-09-04 換半張紙）。
+        // 三個變體共用同一個值 ⇒ 縮放不影響「都一樣大」這個性質，換紙不必回來動這裡。
+        (WorshipRenderer.LivingMatrixFontCm * WorshipRenderer.Scale).Should().BeApproximately(1.0, 1e-9);
 
         // 刻意的取捨（同薦牌 2026-08-14）：5 字剛好用滿格高，6 字會越過下排起點
         (5 * WorshipRenderer.LivingMatrixFontCm).Should().BeLessThanOrEqualTo(slotH,
@@ -1742,6 +1746,73 @@ public sealed class RendererSmokeTests
             var pdf = r.Render(new WorshipData("普601", names, template));
             ShouldBePdf(pdf);
             DumpIfRequested(pdf, $"worship_fixedfont_{tag}_5chars.pdf");
+        }
+    }
+
+    // ★ 2026-09-04 回歸鎖：普桌實體紙由 A4 21×29.6 改為 **10.5×15cm**（使用者確認）。
+    //
+    // 這條鎖要守的不是「10.5 跟 15 這兩個數字」，而是**改法**：座標字面值全部留在 A4 設計座標系，
+    // 縮放集中在 DrawName／DrawNumber／背景圖三個出口。誰要是哪天把 0.5 乘進 20 幾個字面值裡，
+    // §14–§19 的座標表就跟 code 對不起來了，而那張表是逐輪客訴累積出來的唯一權威。
+    //
+    // ⚠️ 這一版**沒有**任何一個座標常數被改動——所以本鎖的斷言全部是幾何推導，不是重抄一次數字。
+    [Fact]
+    public void Worship_IsPrintedOnHalfSizeSheet_WithDesignCoordinatesScaledUniformly()
+    {
+        // (1) 紙 = 實體普桌紋飾紙；設計座標系仍是 RDLC 的 A4
+        WorshipRenderer.PageWidthCm.Should().Be(10.5);
+        WorshipRenderer.PageHeightCm.Should().Be(15.0);
+        WorshipRenderer.DesignWidthCm.Should().Be(21.0);
+        WorshipRenderer.DesignHeightCm.Should().Be(29.6);
+
+        // (2) 等比（不是分軸拉滿）——葫蘆是圖，非等比會拉變形
+        WorshipRenderer.Scale.Should().BeApproximately(0.5, 1e-9);
+        (WorshipRenderer.DesignWidthCm * WorshipRenderer.Scale)
+            .Should().BeApproximately(WorshipRenderer.PageWidthCm, 1e-9, "寬剛好用滿");
+        (WorshipRenderer.DesignHeightCm * WorshipRenderer.Scale)
+            .Should().BeApproximately(14.8, 1e-9, "高只用到 14.8，剩下 0.2 平分上下");
+        WorshipRenderer.OffsetYCm.Should().BeApproximately(0.1, 1e-9,
+            "垂直置中＝v2.7.0 之前 fit 在這張紙上的行為");
+
+        // (3) 內容整份落在紙內。取三個最極端的設計座標推：
+        double MapX(double x) => x * WorshipRenderer.Scale;
+        double MapY(double y) => y * WorshipRenderer.Scale + WorshipRenderer.OffsetYCm;
+
+        // 背景葫蘆（設計 Top 0.26141 / Left 0.42 / 20.04729 × 28.88438）
+        MapX(0.42).Should().BeGreaterThan(0);
+        (MapX(0.42) + MapX(20.04729)).Should().BeLessThanOrEqualTo(WorshipRenderer.PageWidthCm + 1e-9);
+        (MapY(0.26141) + 28.88438 * WorshipRenderer.Scale)
+            .Should().BeLessThanOrEqualTo(WorshipRenderer.PageHeightCm + 1e-9);
+
+        // Base 變體最右欄（設計 Left 11.7321）＋ 一個字寬；最左欄（設計 6.62834）
+        const double font = 2.0;   // WorshipRenderer.LivingMatrixFontCm
+        MapX(11.7321 + font).Should().BeLessThanOrEqualTo(WorshipRenderer.PageWidthCm + 1e-9);
+        MapX(6.62834).Should().BeGreaterThan(0);
+
+        // 下排 5 字（設計 Top 17.69931 ＋ 5 × 2cm）——「各容納 5 個字」的設計上限
+        MapY(17.69931 + 5 * font).Should().BeLessThanOrEqualTo(WorshipRenderer.PageHeightCm + 1e-9);
+
+        // (4) ⚠️ 換半張紙的代價：墨跡內縮跟著減半 ⇒ 典型雷射機邊界就已經在線上。
+        //     這裡只鎖「表裡的值有沒有跟著更新」，判定行為的鎖在 PrintCalibrationTests。
+        ReportPageSizes.All["worship"].MinInkInsetMm.Should().BeApproximately(4.2, 1e-9,
+            "PrintSim --profile ideal 六變體實測（原 A4 版是 6.2）");
+
+        // (5) 六變體都還印得出來，並落地供實體套印複驗
+        var r = new WorshipRenderer();
+        var five = "王大明闔家";
+        foreach (var (template, names, tag) in new[]
+                 {
+                     (WorshipTemplate.One, N(five), "one"),
+                     (WorshipTemplate.Two, N(five, five), "two"),
+                     (WorshipTemplate.Three, N(five, five, five), "three"),
+                     (WorshipTemplate.Four, N(five, five, five, five), "four"),
+                     (WorshipTemplate.Five, N(five, five, five, five, five), "five"),
+                     (WorshipTemplate.Base, N(five, five, five, five, five, five), "six"),
+                 })
+        {
+            var pdf = r.Render(new WorshipData("普602", names, template));
+            ShouldBePdf(pdf);
+            DumpIfRequested(pdf, $"worship_halfsheet_{tag}.pdf");
         }
     }
 

@@ -23,8 +23,34 @@ public sealed class WorshipRenderer
     private const double PointsPerCm = 28.3464567;
 
     // 紙張尺寸須與 Ceremony.Domain.Reports.ReportPageSizes["worship"] 一致（ReportPageSizeConsistencyTests 鎖住）。
-    internal const double PageWidthCm = 21.0;
-    internal const double PageHeightCm = 29.6;
+    // 2026-09-04 使用者指定：實體普桌紋飾紙是 **10.5×15cm**，不是 RDLC 的 A4 21×29.6。
+    internal const double PageWidthCm = 10.5;
+    internal const double PageHeightCm = 15.0;
+
+    // ── 設計座標系 → 實體紙的仿射映射（2026-09-04）──
+    //
+    // 本檔**所有座標字面值仍是 RDLC 的 A4 設計值**（positions §14–§19 的座標表因此沒有作廢，
+    // 只是多了一層換算），縮放在最後一步 DrawName/DrawNumber/背景圖三個出口統一套用。
+    // 為什麼這樣做而不是把 20 幾個字面值各乘 0.5：
+    //   (1) 座標表與 code 仍逐行對得起來，日後回頭查客訴沿革不必先做心算
+    //   (2) 要回調或改縮放方式只動 Scale / OffsetYCm 兩個常數，不是散在 20 幾處
+    //   (3) 同型前例＝ WorshipCardRenderer 的 MapTop/MapLeft（它也是保留原始字面值過映射）
+    //
+    // **等比**（Sx = Sy = 0.5）而不是分軸拉滿：葫蘆背景是圖，非等比會把它拉變形。
+    // 21→10.5 恰好 0.5；29.6×0.5 ＝ 14.8 比紙短 0.2cm，那 0.2 平分成上下各 0.1（OffsetYCm）
+    // ＝ 垂直置中，也就是 v2.7.0 之前 fit-to-printable-area 在這張紙上的行為。
+    internal const double DesignWidthCm = 21.0;
+    internal const double DesignHeightCm = 29.6;
+
+    /// <summary>設計座標（A4）→ 實體紙的等比縮放倍率。</summary>
+    internal const double Scale = PageWidthCm / DesignWidthCm;                        // 0.5
+
+    /// <summary>等比縮放後上下各留的空白（cm）——把 14.8 的內容垂直置中在 15.0 的紙上。</summary>
+    internal const double OffsetYCm = (PageHeightCm - DesignHeightCm * Scale) / 2;    // 0.1
+
+    private static double MapX(double designX) => designX * Scale;
+
+    private static double MapY(double designY) => designY * Scale + OffsetYCm;
 
     // RDLC 姓名格高（cm）。2cm 字變體（Base/Four/Five）與 3cm 字變體（One/Two/Three）各自的格高。
     private const double SlotH = 10.21125;      // 2×3 矩陣 / 2×2 / 上2下3 的每格高
@@ -54,11 +80,12 @@ public sealed class WorshipRenderer
                     layers.PrimaryLayer().Background("#FFFFFF");
 
                     // worship2 背景紋飾（文字層之下）：Top 0.26141, Left 0.42, W 20.04729, H 28.88438, FitProportional
+                    // （設計值；實體落點過 MapX/MapY ＋ Scale，見上方映射說明）
                     layers.Layer()
-                        .TranslateX(0.42f, Unit.Centimetre)
-                        .TranslateY(0.26141f, Unit.Centimetre)
-                        .Width(20.04729f, Unit.Centimetre)
-                        .Height(28.88438f, Unit.Centimetre)
+                        .TranslateX((float)MapX(0.42), Unit.Centimetre)
+                        .TranslateY((float)MapY(0.26141), Unit.Centimetre)
+                        .Width((float)MapX(20.04729), Unit.Centimetre)
+                        .Height((float)(28.88438 * Scale), Unit.Centimetre)
                         .Image(BackgroundImage).FitArea();
 
                     // Number 2cm Bold Center (Top 4.474, Left 5.5875) — 6 變體共用
@@ -186,25 +213,31 @@ public sealed class WorshipRenderer
     }
 
     /// <summary>橫書 Number（RDLC TextAlign=Center）。不用 .Height() 約束（避免行高超出被裁）；行高壓 1.0 倍。</summary>
+    /// <remarks>參數一律是**設計座標（A4）**；縮放與位移在這裡統一套用（見 <see cref="Scale"/>）。</remarks>
     private static void DrawNumber(LayersDescriptor layers, double top, double left, double width, double fontPt, string? text)
     {
         if (string.IsNullOrEmpty(text)) return;
         layers.Layer()
-            .TranslateX((float)left, Unit.Centimetre)
-            .TranslateY((float)top, Unit.Centimetre)
-            .Width((float)width, Unit.Centimetre)
+            .TranslateX((float)MapX(left), Unit.Centimetre)
+            .TranslateY((float)MapY(top), Unit.Centimetre)
+            .Width((float)MapX(width), Unit.Centimetre)
             .AlignCenter()
-            .Text(text).FontSize((float)fontPt).FontFamily(FontFamily).LineHeight(1f).Bold();
+            .Text(text).FontSize((float)(fontPt * Scale)).FontFamily(FontFamily).LineHeight(1f).Bold();
     }
 
     /// <summary>直書姓名：顯式每字一行 + 不約束寬度（RDLC LivingName 無 TextAlign = 靠左，X 直接用 RDLC Left）。</summary>
+    /// <remarks>
+    /// 參數一律是**設計座標（A4）**與設計字級；縮放與位移在這裡統一套用（見 <see cref="Scale"/>）。
+    /// 字級一起乘 <see cref="Scale"/> ⇒ 上游的 <c>GroupFontPt</c>／格高判斷全部留在設計座標系，
+    /// 不必為了這次換紙改動任何排版邏輯（也就不會動到 §14–§19 的相對關係）。
+    /// </remarks>
     private static void DrawName(LayersDescriptor layers, double top, double left, double fontPt, string? name)
     {
         if (string.IsNullOrEmpty(name)) return;
         layers.Layer()
-            .TranslateX((float)left, Unit.Centimetre)
-            .TranslateY((float)top, Unit.Centimetre)
-            .Text(VerticalText.Stack(name)).FontSize((float)fontPt).FontFamily(FontFamily).LineHeight(1f);
+            .TranslateX((float)MapX(left), Unit.Centimetre)
+            .TranslateY((float)MapY(top), Unit.Centimetre)
+            .Text(VerticalText.Stack(name)).FontSize((float)(fontPt * Scale)).FontFamily(FontFamily).LineHeight(1f);
     }
 }
 

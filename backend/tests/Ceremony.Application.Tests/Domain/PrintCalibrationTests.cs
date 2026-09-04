@@ -131,6 +131,8 @@ public class PrintCalibrationTests
     {
         // 薦牌墨跡最靠紙緣只有 4.1mm，而典型雷射機的不可列印邊界就是 4.2mm。
         // ⚠️ fit 時代看不到這件事：等比縮小置中憑空多出約 0.9cm 內縮。
+        // ⚠️ 2026-09-04 起**不再是唯一的**（方法名保留，看下面那支）：普桌換 10.5×15cm 之後
+        //    內縮跟著減半，4.2mm 與薦牌的 4.1 幾乎同級。
         var tablet = ReportPageSizes.All["tablet"];
 
         ReportPageSizes.CheckMargin(tablet, 4.2, 4.2).Should().Be(ReportPageSizes.MarginRisk.Clipped);
@@ -150,14 +152,19 @@ public class PrintCalibrationTests
     }
 
     [Fact]
-    public void 邊界檢查_普桌在大邊界的機器上會被吃到()
+    public void 邊界檢查_普桌換半張紙之後跟薦牌同一級()
     {
-        // 普桌 6.2mm：4.2mm 的機器沒事，6mm 的機器就危險了。這正是「換一台印表機就出事」的形狀。
+        // 2026-09-04：普桌實體紙由 A4 21×29.6 改成 **10.5×15cm**（使用者確認），內容等比縮 0.5
+        // ⇒ 墨跡內縮也跟著減半，**6.2mm → 4.2mm**（PrintSim --profile ideal 六變體實測，
+        // 最小值在上緣的葫蘆紋飾）。4.2 恰好等於典型雷射機的不可列印邊界。
+        //
+        // ⚠️ 這支測試的語意因此**整個翻轉**：本來是「只有邊界特別大的機器才危險」，
+        //    現在是「典型機器就已經在線上」。改紙張＝改風險等級，不是換個數字而已。
         var worship = ReportPageSizes.All["worship"];
 
-        ReportPageSizes.CheckMargin(worship, 4.2, 4.2).Should().Be(ReportPageSizes.MarginRisk.Ok);
-        ReportPageSizes.CheckMargin(worship, 5.0, 5.0).Should().Be(ReportPageSizes.MarginRisk.Tight);
-        ReportPageSizes.CheckMargin(worship, 6.5, 6.5).Should().Be(ReportPageSizes.MarginRisk.Clipped);
+        ReportPageSizes.CheckMargin(worship, 4.2, 4.2).Should().Be(ReportPageSizes.MarginRisk.Clipped);
+        ReportPageSizes.CheckMargin(worship, 3.0, 3.0).Should().Be(ReportPageSizes.MarginRisk.Tight);
+        ReportPageSizes.CheckMargin(worship, 2.0, 2.0).Should().Be(ReportPageSizes.MarginRisk.Ok);
     }
 
     [Fact]
