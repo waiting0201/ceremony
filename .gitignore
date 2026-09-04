@@ -18,8 +18,12 @@ bin/
 obj/
 node_modules/
 
+# 以下三個目錄只推 Remote_NAS，不推 Remote_GitHub（見 scripts/push-nas.sh）
 # Report PDF dump artifacts (CEREMONY_PDF_DUMP 校正輸出，本地檢視用)
 output/
+
+# UI 原型稿 —— NAS 保留，GitHub 忽略
+mockup/
 
 # Legacy reference source — local only, not committed
 reference/old/
