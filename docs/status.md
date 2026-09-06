@@ -7,7 +7,7 @@ related_docs:
   - blueprints/README.md
   - workflows/feature-development.md
 keywords: [status, 狀態, 進度, todo, backlog, in-progress, blocked, done, roadmap]
-last_updated: 2026-09-06 (普桌資料卡尺寸問號結案——現場回覆「尺寸沒改到」，實體卡紙 210×150 同資料卡，程式端本來就對；順手清掉散在 glossary / business-rules-implicit / visual-design 與四處 code comment 的 21×14.8 腐化)
+last_updated: 2026-09-06 (自動選紙新增「檢查紙張尺寸：開／關」開關〔決策 9g，預設關＝行為不變〕；同日先前 普桌資料卡尺寸問號結案——現場回覆「尺寸沒改到」，實體卡紙 210×150 同資料卡，程式端本來就對；順手清掉散在 glossary / business-rules-implicit / visual-design 與四處 code comment 的 21×14.8 腐化)
 
 
 ---
@@ -267,6 +267,18 @@ last_updated: 2026-09-06 (普桌資料卡尺寸問號結案——現場回覆「
 ## ✅ Recently Done
 
 > 最近完成的項目（保留最近 10 項或 30 天，滿了搬到 Archive）
+
+- [x] **自動選紙新增「檢查紙張尺寸：開／關」開關（預設開＝行為不變）** — Done 2026-09-06
+  - **使用者要求**：「自動選紙可否設定不檢查紙張尺寸呢？由我們設定的為主（只要讀紙張名稱）。」
+  - **先修正了前提**：「只讀名稱選表單」與「以我們設定的尺寸為主」是**相反**的兩件事。選中表單 ＝ 寫 `dmPaperSize` ＝ 表單 ID，同時必須把 `dmPaperWidth/Length` 歸零（決策 9a）⇒ 紙張幾何以**驅動那張表單**為準；真正「以我們的尺寸為主」的是決策 12 ③ 的自訂寬高退路，而開關打開後就不再走它。開關實際買到的是**紙匣**（表單至紙匣指派只認表單 ID）。
+  - **而且「以我們的為主」在那台機器上本來就不成立**：2026-09-03 的 log 裡我們寫的自訂尺寸是 210×148，`GetDeviceCaps` 卻量到 149.9／144.9 ⇒ **那台驅動根本沒吃我們的自訂尺寸**。這是本開關值得存在的實證理由。
+  - **決定（AskUserQuestion）：加開關、預設關**。9b 的推理沒有被推翻——它管的是「預設值站哪一邊」；9b 的前提是「最壞只是多按幾下」，而那個代價乘上一場法會的列印量就不再是小事，**且只有現場算得出來**。
+  - **四條護欄**：① 新增 `mismatch-applied` 這格、**不寫成 `exact`**，`formMismatchMm` 照留（2026-09-03 那份 log 能查出 5mm，靠的就是這格沒說謊）② 只鬆綁尺寸——`not-found`／`not-listed`／虛擬印表機不受影響 ③ **`needsRestore` 跟著認 `mismatch-applied`**（漏了＝把一張已知不對的紙永久留在使用者的 Word/Excel，且沒有任何錯誤訊息；實作時差點漏掉，已有回歸鎖）④ 兩條送印路徑讀同一個開關。
+  - **入口**：`/reports/preview` 列印排障列的「檢查紙張尺寸：開／關」，**只在「自動選紙」開著時顯示**；`config.json` 的 `printFormIgnoreSize`（預設關）。文案刻意是「檢查…：開」而非「不檢查」——開關的「開」要對應比較安全的那一邊。
+  - **改動**：`PrinterFormPolicy`（新增 `ApplyIgnoringSize` / `WillApply` / `AppliedResult`）、helper 兩個子命令的 `--ignore-size`、`DialogPrinter.SelectForm`、`PrinterFormApplier.Apply`、electron 四支（core/args/state/IPC）、預覽頁一顆鈕。
+  - **驗證**：dotnet **452 / 151 / 78** 全綠（+7 政策鎖）、npm **274** 綠（+8）、`ng build` 與 electron `tsc` 0 錯誤。
+  - **文件**：[print-channel-electron.md](blueprints/print-channel-electron.md) 決策 **9g**（含那個相反前提的完整推導）、[infrastructure.md](design/infrastructure.md)（排障 ③'' ＋ `formResult` 表新增一列）、[frontend-design.md](design/frontend-design.md)（第四顆鈕與三條 UI 規矩）、[pending-verification.md](workflows/pending-verification.md) **B30**。
+  - ⏳ **待 Windows 實機複驗（B30）**：macOS 上驗得到的只有政策與參數組裝，「選了尺寸不符的表單之後驅動怎麼走紙」只有現場算數。
 
 - [x] **兩個 remote 分流：GitHub 收乾淨版，NAS 收完整版** — Done 2026-09-04
   - **需求**：推 `Remote_GitHub` 要忽略 `mockup/` `output/` `reference/`，推 `Remote_NAS`（`/Volumes/public/Repo/ceremony2026`，bare）則不用忽略。

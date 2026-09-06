@@ -68,6 +68,15 @@ describe('print-dialog-core', () => {
       expect(printDialogArgs('a.pdf', { owner: 0 })).toEqual(['print', 'a.pdf']);
       expect(printDialogArgs('a.pdf', { owner: null })).toEqual(['print', 'a.pdf']);
     });
+
+    it('不檢查紙張尺寸時才送 --ignore-size，旗標名與 apply 子命令相同（2026-09-06）', () => {
+      expect(printDialogArgs('a.pdf', { reportType: 'worshipcard' })).not.toContain(
+        '--ignore-size',
+      );
+      expect(
+        printDialogArgs('a.pdf', { reportType: 'worshipcard', ignoreSize: true }),
+      ).toEqual(['print', 'a.pdf', '--report', 'worshipcard', '--ignore-size']);
+    });
   });
 
   describe('parsePrintLine —— 永不丟例外', () => {
@@ -217,6 +226,32 @@ describe('print-dialog-core', () => {
       expect(t).toContain('自己選紙');
     });
 
+    it('明知尺寸不符仍選用 ⇒ 講代價（會被裁掉），不是叫他去補救（2026-09-06）', () => {
+      const t = printFormNoticeForDialog({
+        result: 'printed',
+        formResult: 'mismatch-applied',
+        formTarget: '普桌資料卡',
+        formMismatchMm: '0x-5',
+      })!;
+
+      expect(t).toContain('普桌資料卡');
+      expect(t).toContain('裁掉');
+      // 這是他自己開的設定，不該叫他「自己選紙」——那是沒選到紙時的指示
+      expect(t).not.toContain('請在列印視窗自己選紙');
+    });
+
+    it('紙其實是對的時候不講尺寸不符（paperMatch 優先於 formResult）', () => {
+      // 表單登記的尺寸不對、但驅動實際採用的紙是對的 ⇒ 沒有任何問題要講。
+      expect(
+        printFormNoticeForDialog({
+          result: 'printed',
+          formResult: 'mismatch-applied',
+          formTarget: '普桌資料卡',
+          paperMatch: 'exact',
+        }),
+      ).toBeNull();
+    });
+
     it('虛擬印表機（PDF/XPS）不是故障 ⇒ 不嚇使用者', () => {
       expect(
         printFormNoticeForDialog({ result: 'printed', formResult: 'skipped-virtual' }),
@@ -224,7 +259,13 @@ describe('print-dialog-core', () => {
     });
 
     it('文案不出現任何技術名詞（現場只需要知道現在該怎麼辦）', () => {
-      for (const formResult of ['not-found', 'mismatch', 'driver-rejected', 'error']) {
+      for (const formResult of [
+        'not-found',
+        'mismatch',
+        'mismatch-applied',
+        'driver-rejected',
+        'error',
+      ]) {
         const t = printFormNoticeForDialog({ result: 'printed', formResult, formTarget: '薦牌' })!;
         for (const jargon of ['DEVMODE', 'PrintTicket', '驅動程式', 'DllImport']) {
           expect(t).not.toContain(jargon);

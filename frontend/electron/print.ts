@@ -62,13 +62,17 @@ export async function printFromViewer(webContentsId: number): Promise<PrintResul
   const v = viewers.get(webContentsId);
   if (!v) return { ok: false, error: '找不到這個預覽視窗' };
 
+  const formState = await printFormState();
+
   const r = await printViaDialog({
     reportType: v.reportType,
     pdfPath: v.pdfPath,
     owner: v.win,
     // 「自動選紙」關掉時，helper 就不去改我們手上那份 DEVMODE 的紙張。
     // 使用者可見語意完全不變，只是底層從「不寫入每使用者預設」變成「不改我們自己那份」。
-    noForm: !(await printFormState()).enabled,
+    noForm: !formState.enabled,
+    // 2026-09-06：兩條送印路徑讀同一個開關（現場不會記得今天走的是哪一條）。
+    ignoreSize: formState.ignoreSize,
     jobName: `寶覺寺法會報名系統 — ${v.reportType}`,
     // 送印結束後把結果推回預覽頁（見 printDialogFinalMessage）。這是純顯示，
     // **不碰按鈕狀態**——UI 早在對話框出現時就放行了（決策 8）。

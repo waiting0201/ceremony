@@ -24,6 +24,17 @@ export interface CeremonyConfig {
    */
   printFormPreselect?: boolean;
   /**
+   * 自動選紙只比對表單名稱、**不檢查紙張尺寸**（2026-09-06 使用者要求）。undefined = 關閉。
+   *
+   * 現場的情境：驅動裡那張自訂表單的尺寸一時改不掉（或沒人有權限改），而每一份報表都要
+   * 手動選紙。打開之後名稱對上就選用，代價是**超出那張表單的內容會被靜默裁掉**。
+   *
+   * ⚠️ 打開**不等於**「以我們設定的尺寸為主」——正好相反：選了表單就以表單的尺寸為準，
+   * 自訂寬高那條退路也不再走（見 C# 的 PrinterFormPolicy.ApplyIgnoringSize）。
+   * 與 `printFormPreselect` 是兩個獨立的軸：那個是「要不要選紙」，這個是「選紙時看不看尺寸」。
+   */
+  printFormIgnoreSize?: boolean;
+  /**
    * **逃生口**：改回舊的 Chromium 檢視器送印路徑。undefined = 走對話框路徑（正式路徑）。
    *
    * ⚠️ **2026-09-02（S4）起預設路徑反過來了。** 在此之前是 `printViaDialog`（預設關閉、

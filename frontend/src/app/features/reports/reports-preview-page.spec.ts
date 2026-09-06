@@ -17,7 +17,12 @@ import { ReportsPreviewPage } from './reports-preview-page';
  * 見 docs/blueprints/print-channel-electron.md 決策 9e。
  */
 describe('ReportsPreviewPage（列印排障列）', () => {
-  const formState: PrintFormState = { enabled: true, blockedAll: false, blockedPrinters: 0 };
+  const formState: PrintFormState = {
+    enabled: true,
+    ignoreSize: false,
+    blockedAll: false,
+    blockedPrinters: 0,
+  };
 
   /**
    * 只放本頁會用到的幾支；其餘 bridge 方法本頁不碰。
@@ -80,8 +85,45 @@ describe('ReportsPreviewPage（列印排障列）', () => {
     expect(labels(fixture, '.trouble-bar')).toEqual([
       '印表機設定',
       '自動選紙：開',
+      // 2026-09-06 起自動選紙開著時多這一顆；「開」＝仍在檢查（比較安全的那一邊）
+      '檢查紙張尺寸：開',
       '診斷紀錄',
     ]);
+  });
+
+  it('自動選紙關掉時「檢查紙張尺寸」整顆不顯示（按了不會有效果的開關不該存在）', async () => {
+    stubBridge();
+    window.ceremony = {
+      ...window.ceremony!,
+      getPrintFormState: () =>
+        Promise.resolve({ ...formState, enabled: false, ignoreSize: true }),
+    } as unknown as CeremonyBridge;
+
+    const fixture = create();
+    await settle(fixture);
+
+    expect(labels(fixture, '.trouble-bar')).toEqual([
+      '印表機設定',
+      '自動選紙：關',
+      '診斷紀錄',
+    ]);
+  });
+
+  it('bridge 沒有 setPrintFormIgnoreSize（舊版桌面殼）時，按下去不會讓那一格消失', async () => {
+    // 與 abortPrintDialog／getPrintPath 同型的哨兵：缺方法是**同步** TypeError。
+    // 這裡多鎖一件事——service 回 null 時**不可以**把 printForm 設成 null，
+    // 否則使用者按一下，兩顆開關一起從畫面上不見了。
+    stubBridge();
+    const fixture = create();
+    await settle(fixture);
+
+    const btn = [...fixture.nativeElement.querySelectorAll('.trouble-bar button')].find(
+      (b) => (b as HTMLElement).textContent!.replace(/\s+/g, '') === '檢查紙張尺寸：開',
+    ) as HTMLButtonElement;
+    btn.click();
+    await settle(fixture);
+
+    expect(labels(fixture, '.trouble-bar')).toContain('檢查紙張尺寸：開');
   });
 
   it('走「對話框」路徑時多一顆止血鍵；按下去會叫 bridge', async () => {
@@ -106,6 +148,7 @@ describe('ReportsPreviewPage（列印排障列）', () => {
     expect(labels(fixture, '.trouble-bar')).toEqual([
       '印表機設定',
       '自動選紙：開',
+      '檢查紙張尺寸：開',
       '列印校正',
       '中止列印視窗',
       '診斷紀錄',

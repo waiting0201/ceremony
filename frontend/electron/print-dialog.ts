@@ -52,6 +52,11 @@ export interface DialogPrintOptions {
   owner: BrowserWindow | null;
   /** 使用者把「自動選紙」關掉時傳 true（＝ helper 不去改我們手上那份 DEVMODE 的紙張）。 */
   noForm: boolean;
+  /**
+   * 使用者開了「不檢查紙張尺寸」時傳 true（＝表單名對上就選，不比尺寸）。
+   * `noForm: true` 時本旗標無意義——根本不會去選紙。
+   */
+  ignoreSize?: boolean;
   jobName?: string | null;
   /**
    * helper 行程退出時回呼一次，帶最終結果。
@@ -100,6 +105,7 @@ export async function printViaDialog(opt: DialogPrintOptions): Promise<{ result:
     // 刻意不傳 scale：helper 的預設就是 1:1（actual），少一個能被誤設的旋鈕。
     calibrationPath: calibrationPath(),
     jobName: opt.jobName,
+    ignoreSize: opt.ignoreSize,
   });
 
   dialogOpen = true;

@@ -83,8 +83,10 @@ public sealed class PrinterFormPolicyTests
     [Fact]
     public void Every_skip_decision_has_a_result_string()
     {
+        // 2026-09-06：判準從「不是 Apply」換成 WillApply——加了第二種 Apply 之後，
+        // 舊寫法會把 ApplyIgnoringSize 當成 skip，然後在這裡炸掉。
         var skips = Enum.GetValues<PrinterFormPolicy.FormApplyDecision>()
-            .Where(d => d != PrinterFormPolicy.FormApplyDecision.Apply);
+            .Where(d => !PrinterFormPolicy.WillApply(d));
 
         foreach (var skip in skips)
         {
@@ -129,6 +131,81 @@ public sealed class PrinterFormPolicyTests
         {
             var act = () => PrinterFormPolicy.DecideCustomSize(d);
             act.Should().NotThrow($"{d} 沒有被 DecideCustomSize 涵蓋");
+        }
+    }
+
+    // ───────── 「不檢查紙張尺寸」開關（2026-09-06，使用者要求，預設關） ─────────
+
+    [Fact]
+    public void 開關預設是關的_不傳等於維持9b的保守行為()
+    {
+        // 這條鎖的是「預設值」本身。開關的整個安全性建立在「沒人打開就什麼都沒變」，
+        // 所以預設值必須是測試看得見的斷言，不能只是簽名裡的一個 = false。
+        PrinterFormPolicy.Decide(PrinterFormMatcher.FormMatch.SizeMismatch, isVirtualPrinter: false)
+            .Should().Be(PrinterFormPolicy.FormApplyDecision.SkipSizeMismatch);
+    }
+
+    [Fact]
+    public void 開了不檢查尺寸_名稱對上就選它()
+    {
+        PrinterFormPolicy.Decide(
+                PrinterFormMatcher.FormMatch.SizeMismatch, isVirtualPrinter: false, ignoreSizeMismatch: true)
+            .Should().Be(PrinterFormPolicy.FormApplyDecision.ApplyIgnoringSize);
+    }
+
+    [Fact]
+    public void 開關只鬆綁尺寸_沒有表單就是沒有表單()
+    {
+        // 這是本開關唯一的邊界：它把「尺寸不符」變成可接受，**不會**憑空生出一張表單。
+        // not-found / not-listed 拿不到 dmPaperSize 要的表單 ID，想選也選不了。
+        foreach (var match in new[]
+                 {
+                     PrinterFormMatcher.FormMatch.NotFound,
+                     PrinterFormMatcher.FormMatch.NotListed,
+                 })
+        {
+            PrinterFormPolicy.Decide(match, isVirtualPrinter: false, ignoreSizeMismatch: true)
+                .Should().NotBe(PrinterFormPolicy.FormApplyDecision.ApplyIgnoringSize,
+                    "{0} 是拿不到表單 ID，不是尺寸問題", match);
+        }
+    }
+
+    [Fact]
+    public void 開關管不到虛擬印表機()
+    {
+        PrinterFormPolicy.Decide(
+                PrinterFormMatcher.FormMatch.SizeMismatch, isVirtualPrinter: true, ignoreSizeMismatch: true)
+            .Should().Be(PrinterFormPolicy.FormApplyDecision.SkipVirtualPrinter);
+    }
+
+    [Fact]
+    public void 開關打開後不再走自訂寬高退路()
+    {
+        // ⚠️ 這正是「由我們設定的尺寸為主」與「只讀名稱」互斥的地方：
+        // 選了表單 ⇒ dmPaperSize 指向表單 ID ⇒ 尺寸以表單為準，我們的寬高不再有發言權。
+        PrinterFormPolicy.DecideCustomSize(PrinterFormPolicy.FormApplyDecision.ApplyIgnoringSize)
+            .Should().Be(PrinterFormPolicy.CustomSizeDecision.SkipFormSelected);
+    }
+
+    [Fact]
+    public void 明知不符而選用時_紀錄不可以寫成exact()
+    {
+        // 診斷紀錄要分得出「量過、對的」與「知道不對、使用者要我照做」。
+        // 合併成 exact 會讓下一次的「印出來少一截」查不出根因（2026-09-03 那份 log 就是靠這格）。
+        PrinterFormPolicy.AppliedResult(PrinterFormPolicy.FormApplyDecision.ApplyIgnoringSize)
+            .Should().Be("mismatch-applied");
+        PrinterFormPolicy.AppliedResult(PrinterFormPolicy.FormApplyDecision.Apply)
+            .Should().Be("exact");
+    }
+
+    [Fact]
+    public void 兩種Apply都不由ToResult決定結果字串()
+    {
+        foreach (var d in Enum.GetValues<PrinterFormPolicy.FormApplyDecision>()
+                     .Where(PrinterFormPolicy.WillApply))
+        {
+            var act = () => PrinterFormPolicy.ToResult(d);
+            act.Should().Throw<ArgumentOutOfRangeException>($"{d} 的結果要看實際寫入成敗");
         }
     }
 }

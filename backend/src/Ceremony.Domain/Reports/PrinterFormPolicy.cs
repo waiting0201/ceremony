@@ -28,8 +28,28 @@ public static class PrinterFormPolicy
     /// <summary>要不要寫入每使用者預設 DEVMODE，以及不寫的話是為什麼。</summary>
     public enum FormApplyDecision
     {
-        /// <summary>找到同名表單且尺寸相符——唯一會去動共用狀態的情況。</summary>
+        /// <summary>找到同名表單且尺寸相符——預設之下唯一會去動共用狀態的情況。</summary>
         Apply,
+
+        /// <summary>
+        /// 找到同名表單、尺寸**不符**，但使用者開了「不檢查紙張尺寸」⇒ 照樣選它（2026-09-06）。
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// 與 <see cref="Apply"/> 分成兩格而不是共用一格，理由只有一個：**診斷紀錄不能說謊**。
+        /// 兩者對驅動做的事完全相同（寫 <c>dmPaperSize</c> ＝該表單 ID），但一個是「量過、對的」，
+        /// 另一個是「知道不對、使用者要我照做」。合併成 <c>exact</c> 會讓下一個看 log 的人
+        /// （很可能是幾個月後的我們自己）以為尺寸已經對上了——2026-09-03 那份 log 之所以能把
+        /// 「普桌資料卡 5mm」查出來，靠的就是 <c>mismatch</c> 這格沒有被寫成 <c>exact</c>。
+        /// </para>
+        /// <para>
+        /// ⚠️ **選了表單就是以「表單的尺寸」為準，不是我們的**：<c>dmPaperSize</c> 一旦指向表單 ID，
+        /// <c>dmPaperWidth/Length</c> 就必須歸零（決策 9a 的旗標與值同進退），
+        /// 我們在 <c>ReportPageSizes</c> 的值只剩「畫多大」的作用。所以這一格的代價是
+        /// **表單比內容小的部分會被靜默裁掉**（同 2026-07-17「薦牌 5 位只印出 3 位」的形狀）。
+        /// </para>
+        /// </remarks>
+        ApplyIgnoringSize,
 
         /// <summary>預設印表機是虛擬印表機（Print to PDF／XPS／OneNote…）。</summary>
         SkipVirtualPrinter,
@@ -53,6 +73,9 @@ public static class PrinterFormPolicy
     /// <see cref="PrinterFormMatcher.Match(string?, IReadOnlyList{PrinterFormMatcher.DriverForm})"/> 的結果。
     /// </param>
     /// <param name="isVirtualPrinter">預設印表機是否為虛擬印表機。</param>
+    /// <param name="ignoreSizeMismatch">
+    /// 使用者開了「自動選紙：不檢查紙張尺寸」（2026-09-06，預設 <c>false</c>）。
+    /// </param>
     /// <remarks>
     /// 三條 Skip 的理由各自不同，不要合併成一個布林：
     /// <list type="bullet">
@@ -79,14 +102,32 @@ public static class PrinterFormPolicy
     /// 靜默替他套一張已知不對的紙只會讓那件事更晚被發現。
     /// </item>
     /// </list>
+    /// <para>
+    /// <b>2026-09-06：SizeMismatch 那條加了一個使用者可開的例外</b>（<paramref name="ignoreSizeMismatch"/>，
+    /// 預設關）。使用者的要求是「自動選紙只讀名稱就好」。上面那段推理**沒有被推翻**——
+    /// 它說的是「預設值該站哪一邊」，而預設值仍然站在「不碰」。加開關是因為那段推理有一個前提：
+    /// 「最壞情況只是多按幾下」。當現場那張表單短期內改不了、而每一份都要手動選紙時，
+    /// 「多按幾下」乘上一場法會的列印量就不再是小事，而那個代價由現場承擔、也只有現場算得出來。
+    /// </para>
+    /// <para>
+    /// ⚠️ 開關**不會**讓「我們的尺寸為主」——正好相反，見 <see cref="FormApplyDecision.ApplyIgnoringSize"/>。
+    /// 真正「以我們的尺寸為主」的是 <see cref="DecideCustomSize"/> 那條退路，
+    /// 而開關打開之後那條退路就**不會**再走（表單已經選到了）。兩者互斥是 DEVMODE 的規則，不是我們的選擇。
+    /// </para>
+    /// <para>
+    /// 虛擬印表機仍然優先：開關管的是「尺寸對不對」，不是「這台機器該不該碰」。
+    /// </para>
     /// </remarks>
-    public static FormApplyDecision Decide(PrinterFormMatcher.FormMatch match, bool isVirtualPrinter)
+    public static FormApplyDecision Decide(
+        PrinterFormMatcher.FormMatch match, bool isVirtualPrinter, bool ignoreSizeMismatch = false)
     {
         if (isVirtualPrinter) return FormApplyDecision.SkipVirtualPrinter;
 
         return match switch
         {
             PrinterFormMatcher.FormMatch.Exact => FormApplyDecision.Apply,
+            PrinterFormMatcher.FormMatch.SizeMismatch when ignoreSizeMismatch
+                => FormApplyDecision.ApplyIgnoringSize,
             PrinterFormMatcher.FormMatch.SizeMismatch => FormApplyDecision.SkipSizeMismatch,
             PrinterFormMatcher.FormMatch.NotFound => FormApplyDecision.SkipNotFound,
             PrinterFormMatcher.FormMatch.NotListed => FormApplyDecision.SkipNotListed,
@@ -124,7 +165,8 @@ public static class PrinterFormPolicy
     /// </remarks>
     public static CustomSizeDecision DecideCustomSize(FormApplyDecision formDecision) => formDecision switch
     {
-        FormApplyDecision.Apply => CustomSizeDecision.SkipFormSelected,
+        FormApplyDecision.Apply or FormApplyDecision.ApplyIgnoringSize
+            => CustomSizeDecision.SkipFormSelected,
         FormApplyDecision.SkipVirtualPrinter => CustomSizeDecision.SkipVirtualPrinter,
         _ => CustomSizeDecision.Apply,
     };
@@ -135,7 +177,8 @@ public static class PrinterFormPolicy
     /// <remarks>
     /// 這些字串是 helper 與 Electron 端的契約，electron/print-form-core.ts 的 <c>HELPER_RESULTS</c>
     /// 必須逐一對得上（多一個少一個都會讓 parseHelperOutput 退成 helper-error）。
-    /// <c>Apply</c> 沒有對應字串：實際寫入還可能被驅動拒絕，結果由呼叫端在寫入後決定。
+    /// <c>Apply</c>／<c>ApplyIgnoringSize</c> 沒有對應字串：實際寫入還可能被驅動拒絕，
+    /// 結果由呼叫端在寫入後決定（成功時分別是 <c>exact</c> 與 <c>mismatch-applied</c>）。
     /// </remarks>
     public static string ToResult(FormApplyDecision decision) => decision switch
     {
@@ -146,4 +189,21 @@ public static class PrinterFormPolicy
         _ => throw new ArgumentOutOfRangeException(
             nameof(decision), decision, "Apply 的結果要看實際寫入成敗，不由本函式決定"),
     };
+
+    /// <summary>這個決策要不要真的去選那張表單（兩種 Apply 都算）。</summary>
+    /// <remarks>
+    /// 存在的理由是**呼叫端不要再寫 <c>!= Apply</c>**：2026-09-06 加第二種 Apply 時，
+    /// 兩條送印路徑各有一處那樣的比較，漏改任何一處就會變成「決定要選、卻走進不選的分支」。
+    /// 收成一支函式之後，未來再加第三種 Apply 只要改這裡。
+    /// </remarks>
+    public static bool WillApply(FormApplyDecision decision)
+        => decision is FormApplyDecision.Apply or FormApplyDecision.ApplyIgnoringSize;
+
+    /// <summary>寫入成功之後的 <c>result</c> 字串（<c>exact</c> ／ <c>mismatch-applied</c>）。</summary>
+    /// <remarks>
+    /// **兩條送印路徑共用**，否則同一台機器會依「用哪條路印」在 log 裡得到兩種說法——
+    /// 那正是 <see cref="PrinterFormMatcher.FormMatch.NotListed"/> 當初被迫兩邊同步的原因。
+    /// </remarks>
+    public static string AppliedResult(FormApplyDecision decision)
+        => decision == FormApplyDecision.ApplyIgnoringSize ? "mismatch-applied" : "exact";
 }

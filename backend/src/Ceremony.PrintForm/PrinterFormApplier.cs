@@ -68,7 +68,8 @@ internal static class PrinterFormApplier
     /// <param name="budgetMs">呼叫端還會等多久；超過就不寫入。null ＝ 沒有預算限制。</param>
     /// <param name="elapsedMs">從行程啟動到現在的毫秒數（由 Program 的 Stopwatch 提供）。</param>
     internal static Outcome Apply(
-        string reportType, IReadOnlyCollection<string> blocked, int? budgetMs, Func<long> elapsedMs)
+        string reportType, IReadOnlyCollection<string> blocked, int? budgetMs, Func<long> elapsedMs,
+        bool ignoreSize = false)
     {
         var settings = new PrinterSettings();   // 不指定 PrinterName ＝ Windows 預設印表機（同舊系統）
         var printerName = settings.PrinterName; // 只問多工緩衝處理器要名字，還沒碰到驅動
@@ -113,11 +114,15 @@ internal static class PrinterFormApplier
             }
         }
 
-        var decision = PrinterFormPolicy.Decide(match.Match, isVirtual);
+        // ignoreSize（2026-09-06）：與對話框路徑共用同一個政策函式。**兩條路必須同進退**——
+        // 現場只會記得自己開了一個叫「不檢查紙張尺寸」的開關，不會記得那台今天走的是哪條路。
+        // ⚠️ 這條路寫的是**全域且持久化**的每使用者預設 DEVMODE，所以開關在這裡的代價比對話框路徑高：
+        // 選進去的是一張已知尺寸不對的紙，而它會外溢到 Word/Excel，直到還原 journal 跑完為止。
+        var decision = PrinterFormPolicy.Decide(match.Match, isVirtual, ignoreSize);
 
         // 不寫入的三條路徑一律在這裡結束：Prev 是 null ⇒ 呼叫端不會寫還原 journal ⇒
         // 這次列印完全沒碰過那份共用的每使用者預設 DEVMODE。理由見 PrinterFormPolicy。
-        if (decision != PrinterFormPolicy.FormApplyDecision.Apply)
+        if (!PrinterFormPolicy.WillApply(decision))
         {
             var isMismatch = decision == PrinterFormPolicy.FormApplyDecision.SkipSizeMismatch;
             return new Outcome
@@ -149,11 +154,18 @@ internal static class PrinterFormApplier
         var form = match.Form!.Value;
         var write = WritePaperSize(printerName, form.Kind);
 
+        var applied = PrinterFormPolicy.AppliedResult(decision);
+        var ignored = decision == PrinterFormPolicy.FormApplyDecision.ApplyIgnoringSize;
+
         return new Outcome
         {
-            Result = write.Result == "ok" ? "exact" : write.Result,
+            Result = write.Result == "ok" ? applied : write.Result,
             Form = match.FormName,
             Kind = form.Kind,
+            // 明知不符還是寫了 ⇒ 差值照留（同對話框路徑；沒有這一格，事後就分不出
+            // 「選到的是對的紙」還是「選到的是使用者授權的錯紙」）。
+            MismatchWidthMm = ignored ? Math.Round(match.WidthDiffMm, 2) : null,
+            MismatchHeightMm = ignored ? Math.Round(match.HeightDiffMm, 2) : null,
             Prev = write.Prev,
             Printer = write.Prev is null ? null : printerName,
             PrinterHash = hash,

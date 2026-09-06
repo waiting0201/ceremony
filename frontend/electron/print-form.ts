@@ -147,7 +147,11 @@ export async function applyReportForm(reportType: string): Promise<FormApplyResu
     // 上一次的 helper 還卡在驅動裡（逾時之後我們不殺它）⇒ 不要再疊一個驅動呼叫上去。
     if (inFlight > 0) return { result: 'skipped-helper-busy' };
 
-    const r = await run(exe, applyArgs(reportType, TIMEOUT_MS, blockedPrinters(memo)), onLateApply);
+    const r = await run(
+      exe,
+      applyArgs(reportType, TIMEOUT_MS, blockedPrinters(memo), await formIgnoreSize()),
+      onLateApply,
+    );
 
     await noteOutcome(r);
     if (needsRestore(r) && r.prev) await writeJournal(r.prev);
@@ -189,6 +193,8 @@ export async function recoverPendingFormRestore(): Promise<void> {
 export interface PrintFormState {
   /** 使用者有沒有把自動選紙關掉（config.json 的 printFormPreselect）。 */
   enabled: boolean;
+  /** 使用者有沒有開「不檢查紙張尺寸」（config.json 的 printFormIgnoreSize，預設關）。 */
+  ignoreSize: boolean;
   /** 我們自己因為逾時／helper 壞掉而整台停用。 */
   blockedAll: boolean;
   /** 被個別停用的印表機數量。 */
@@ -199,6 +205,7 @@ export async function printFormState(): Promise<PrintFormState> {
   const memo = await readMemo();
   return {
     enabled: await preselectEnabled(),
+    ignoreSize: await formIgnoreSize(),
     blockedAll: memo.all !== undefined,
     blockedPrinters: blockedPrinters(memo).length,
   };
@@ -226,6 +233,28 @@ export async function setPrintFormEnabled(enabled: boolean): Promise<PrintFormSt
   return printFormState();
 }
 
+/**
+ * 報表預覽頁那顆「不檢查紙張尺寸」開關（2026-09-06 使用者要求）。
+ *
+ * **為什麼是畫面上的鈕而不是只有 config.json**：沿用 2026-08-10 的判準——
+ * 「請到 %APPDATA%\Ceremony 改某個檔」在現場等於做不到，那次的結論是排障動作一律要有
+ * 按得到的入口。這顆的使用時機正是「表單尺寸一時改不掉、但今天就要印」。
+ *
+ * 與「自動選紙」開關**不互相牽動**：那個關掉時本開關就沒有作用（根本不去選紙），
+ * 但我們不替使用者自動關掉它——狀態被程式偷偷改掉，比多一個沒作用的開關更難查。
+ */
+export async function setPrintFormIgnoreSize(ignore: boolean): Promise<PrintFormState> {
+  const cfg = await readConfig();
+  if (cfg) await writeConfig({ ...cfg, printFormIgnoreSize: ignore });
+
+  void logPrintEvent({
+    event: 'form-ignore-size-toggled',
+    enabled: ignore,
+    ...(cfg ? {} : { error: 'no config; not persisted' }),
+  });
+  return printFormState();
+}
+
 // ───────────────────────── 內部 ─────────────────────────
 
 /**
@@ -238,6 +267,14 @@ export async function useDialogPath(): Promise<boolean> {
   return (await readConfig())?.printViaViewer !== true;
 }
 
+
+/**
+ * 「不檢查紙張尺寸」開著沒有。**預設關**——沒有 config、沒有這個欄位、升級上來的既有安裝
+ * 一律是關的，也就是 9b 的保守行為。這個預設值本身就是安全性的來源。
+ */
+async function formIgnoreSize(): Promise<boolean> {
+  return (await readConfig())?.printFormIgnoreSize === true;
+}
 
 async function preselectEnabled(): Promise<boolean> {
   // 沒有 config（首次啟動）或沒有這個欄位（既有安裝）一律視為開啟——這是預設行為，

@@ -49,6 +49,11 @@ export interface PrintDialogOutcome {
   formResult?: string;
   formTarget?: string;
   formKind?: number;
+  /**
+   * 表單與報表的尺寸差（`寬x高`，mm）。只有 `formResult` 是 `mismatch-applied` 時才有——
+   * 「明知不符仍選用」是使用者授權的行為，但差多少必須留在紀錄裡（見 C# 的 SelectForm）。
+   */
+  formMismatchMm?: string;
   devmodeSource?: string;
   pages?: number;
   pageCount?: number;
@@ -134,6 +139,13 @@ export function printDialogArgs(
     /** 校正檔路徑；helper 依**使用者實際選中的印表機**查，查不到就當沒有校正。 */
     calibrationPath?: string | null;
     jobName?: string | null;
+    /**
+     * 自動選紙只比對表單名稱、**不檢查尺寸**（2026-09-06 使用者要求，預設關）。
+     *
+     * ⚠️ 打開之後紙張幾何以**驅動那張表單**為準，不是我們的 `ReportPageSizes`——
+     * 選了表單就得把 dmPaperWidth/Length 歸零（決策 9a），自訂寬高那條退路也不再走。
+     */
+    ignoreSize?: boolean;
   } = {},
 ): string[] {
   const args = ['print', pdfPath];
@@ -144,6 +156,7 @@ export function printDialogArgs(
   if (opts.scale) args.push('--scale', opts.scale);
   if (opts.calibrationPath) args.push('--calibration', opts.calibrationPath);
   if (opts.jobName) args.push('--job-name', opts.jobName);
+  if (opts.ignoreSize) args.push('--ignore-size');
   return args;
 }
 
@@ -178,7 +191,7 @@ export function parsePrintLine(line: string): Partial<PrintDialogOutcome> | null
       : 'error';
   }
 
-  for (const k of ['formResult', 'formTarget', 'devmodeSource', 'range', 'dpi',
+  for (const k of ['formResult', 'formTarget', 'formMismatchMm', 'devmodeSource', 'range', 'dpi',
     'printablePx', 'physicalPx', 'offsetPx', 'destRect', 'destRectPhysical', 'pagePt',
     'paperMm', 'paperMatch', 'customSize', 'marginRisk', 'marginMm',
     'calMm', 'calResult', 'printerHash', 'error'] as const) {
@@ -200,7 +213,8 @@ export function parsePrintLine(line: string): Partial<PrintDialogOutcome> | null
  */
 export function printDialogLogFields(o: PrintDialogOutcome): Record<string, unknown> {
   const f: Record<string, unknown> = { path: 'dialog', printResult: o.result };
-  for (const k of ['formResult', 'formTarget', 'formKind', 'devmodeSource', 'pages', 'pageCount',
+  for (const k of ['formResult', 'formTarget', 'formKind', 'formMismatchMm', 'devmodeSource',
+    'pages', 'pageCount',
     'copies', 'range', 'dpi', 'printablePx', 'physicalPx', 'offsetPx', 'destRect',
     'destRectPhysical', 'pagePt', 'rotate', 'scalePct', 'paperMm', 'paperMatch',
     'customSize', 'marginRisk', 'marginMm', 'calMm', 'calResult', 'printerHash',
@@ -319,6 +333,12 @@ export function printFormNoticeForDialog(o: PrintDialogOutcome): string | null {
   }
   if (o.formResult === 'mismatch') {
     return `紙張${form}的尺寸與報表不符、未自動選用（請依 IT 手冊重建），請在列印視窗自己選紙`;
+  }
+  if (o.formResult === 'mismatch-applied') {
+    // 使用者自己開的開關 ⇒ 不是要他去補救什麼，而是提醒代價（超出那張表單的部分會被裁掉）。
+    // 上面的 paperMatch 分支已經先擋掉「紙其實是對的」那些情況，走到這裡才是真的需要講。
+    const diff = o.formMismatchMm ? `（差 ${o.formMismatchMm}mm）` : '';
+    return `已選用紙張${form}，但它的尺寸與報表不符${diff}——依設定不檢查尺寸，超出紙張的內容會被裁掉`;
   }
   if (o.formResult === 'skipped-virtual') {
     // PDF／XPS 之類的虛擬印表機本來就沒有實體紙匣，不是故障 ⇒ 不用嚇使用者。

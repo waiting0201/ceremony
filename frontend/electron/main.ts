@@ -26,6 +26,7 @@ import {
   releaseReportForm,
   calibrationPath,
   setPrintFormEnabled,
+  setPrintFormIgnoreSize,
 } from './print-form';
 import { printerPrefsArgs } from './print-form-core';
 import { abortPrintDialog } from './print-dialog';
@@ -236,6 +237,11 @@ ipcMain.handle('ceremony:openPrintLogFolder', () => {
  * 寺方按不到，等於每次都要遠端協助。
  */
 ipcMain.handle('ceremony:getPrintFormState', () => printFormState());
+
+ipcMain.handle('ceremony:setPrintFormIgnoreSize', (_e, ignore: boolean) =>
+  // `=== true` 與隔壁同一條規則：renderer 送什麼過來都當作不可信，只認真正的 true。
+  setPrintFormIgnoreSize(ignore === true),
+);
 
 ipcMain.handle('ceremony:setPrintFormEnabled', (_e, enabled: boolean) =>
   setPrintFormEnabled(enabled === true),

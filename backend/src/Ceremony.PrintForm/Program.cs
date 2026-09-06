@@ -13,10 +13,15 @@ using Ceremony.PrintForm;
 // 於是六種報表都只能吃驅動的單一預設紙張——這就是「舊系統會自動找到印表機設定、新系統不行」的客訴。
 //
 // 契約：
-//   apply <reportType> [--budget-ms <n>] [--blocked <hash,hash,…>]
+//   apply <reportType> [--budget-ms <n>] [--blocked <hash,hash,…>] [--ignore-size]
 //   restore <kind> <fields> <width> <length> [printerName]
 //   print <pdfPath> [--owner <hwnd>] [--report <type>] [--no-form] [--job-name <s>]
 //                   [--calibration <path>] [--devmode-source printer|user|none] [--scale <mode>]
+//                   [--ignore-size]
+//
+// --ignore-size（2026-09-06，兩個子命令同名同義）：表單名對上就選它，**不比尺寸**。
+// 使用者要求「自動選紙只讀紙張名稱」，預設關；打開後 result 是 mismatch-applied 而不是 exact
+// （見 PrinterFormPolicy.ApplyIgnoringSize——選了不對的表單是使用者的決定，但不可以在紀錄裡消失）。
 //
 // print 的兩個選項（2026-09-02，S2/S3）：
 //   --calibration  校正檔路徑（%APPDATA%/Ceremony/print-calibration.json）。查的是使用者在對話框裡
@@ -62,7 +67,8 @@ static JsonObject Run(string[] args, Stopwatch sw)
                 args[1],
                 PrinterContactPolicy.ParseBlocked(OptionValue(args, "--blocked")),
                 ParseBudget(OptionValue(args, "--budget-ms")),
-                () => sw.ElapsedMilliseconds));
+                () => sw.ElapsedMilliseconds,
+                args.Contains("--ignore-size")));
 
         case "restore":
             if (args.Length < 5) return Fail("restore requires <kind> <fields> <width> <length>");
@@ -119,7 +125,8 @@ static JsonObject RunPrint(string[] args)
         Source: ParseSource(OptionValue(args, "--devmode-source")),
         Scale: ParseScale(OptionValue(args, "--scale")),
         JobName: OptionValue(args, "--job-name"),
-        CalibrationPath: OptionValue(args, "--calibration"));
+        CalibrationPath: OptionValue(args, "--calibration"),
+        FormIgnoreSize: args.Contains("--ignore-size"));
 
     var result = DialogPrinter.Run(opt, line =>
     {

@@ -94,6 +94,15 @@ describe('print-form-core', () => {
       expect(t).toContain('手動選紙');
     });
 
+    it('明知尺寸不符仍選用時不掛 ⚠，但要講代價（2026-09-06 使用者自己開的開關）', () => {
+      const title = viewerTitle({ result: 'mismatch-applied', form: '普桌資料卡' });
+
+      expect(title).toContain('普桌資料卡');
+      // 不是故障 ⇒ 不掛 ⚠（掛了就會被現場當成又壞了，而這是他自己按的）
+      expect(title).not.toContain('⚠');
+      expect(title).toContain('不符');
+    });
+
     it('驅動裡沒有這張紙也要警告（那正是客訴的狀態）', () => {
       expect(viewerTitle({ result: 'not-found', form: '文牒' })).toContain('⚠');
     });
@@ -217,6 +226,18 @@ describe('print-form-core', () => {
         'a1b2c3d4,ff00ee11',
       ]);
     });
+
+    it('不檢查紙張尺寸時才送 --ignore-size（2026-09-06）', () => {
+      // 預設不送＝舊 helper 混搭新前端時行為不變（多送一個看不懂的旗標才是風險）。
+      expect(applyArgs('worshipcard', 3000, [])).not.toContain('--ignore-size');
+      expect(applyArgs('worshipcard', 3000, [], true)).toEqual([
+        'apply',
+        'worshipcard',
+        '--budget-ms',
+        '3000',
+        '--ignore-size',
+      ]);
+    });
   });
 
   describe('printerPrefsArgs', () => {
@@ -293,6 +314,17 @@ describe('print-form-core', () => {
 
       expect(needsRestore({ result: 'skipped-printticket-reject', prev })).toBe(false);
       expect(needsRestore({ result: 'skipped-printticket-unavailable', prev })).toBe(false);
+    });
+
+    it('mismatch-applied 一定要還原——它是真的寫進去了（2026-09-06）', () => {
+      // ⚠️ 這條鎖的是本次改動最貴的失敗模式：使用者開了「不檢查紙張尺寸」⇒ 我們把一張
+      // 已知尺寸不對的紙寫進**每使用者預設 DEVMODE**。漏了還原不會有任何錯誤訊息，
+      // 那張紙會一直留在他的 Word/Excel 上。
+      const prev = { kind: 9, fields: 2, w: 0, h: 0 };
+
+      expect(needsRestore({ result: 'mismatch-applied', prev })).toBe(true);
+      // 沒有 prev ＝ helper 沒真的寫（第二道保險），那就不該留 journal。
+      expect(needsRestore({ result: 'mismatch-applied' })).toBe(false);
     });
 
     it('mismatch 不再需要還原——2026-08-06 起它根本不寫入', () => {

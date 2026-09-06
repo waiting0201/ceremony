@@ -15,6 +15,10 @@
 const HELPER_RESULTS = [
   'exact',
   'mismatch',
+  // 2026-09-06：名稱對上、尺寸不符，**但使用者開了「不檢查紙張尺寸」** ⇒ 照樣選用。
+  // 與 exact 分開的理由見 C# 的 PrinterFormPolicy.ApplyIgnoringSize：對驅動做的事一樣，
+  // 但一個是「量過、對的」，另一個是「知道不對、使用者授權」。合併就查不出下一次的「少一截」。
+  'mismatch-applied',
   'not-found',
   // 2026-08-29 起：表單建好了、尺寸也對，但驅動沒把它列進可選紙張清單 ⇒ 我們拿不到表單 ID。
   // 與 not-found 的差別完全在「要叫現場做什麼」（建表單 vs 表單至紙匣指派）。
@@ -181,9 +185,13 @@ export function applyArgs(
   reportType: string,
   budgetMs: number,
   blocked: readonly string[],
+  ignoreSize = false,
 ): string[] {
   const args = ['apply', reportType, '--budget-ms', String(budgetMs)];
   if (blocked.length > 0) args.push('--blocked', blocked.join(','));
+  // 2026-09-06 的「不檢查紙張尺寸」開關。旗標名與對話框路徑刻意相同（--ignore-size）：
+  // 現場只記得自己開了一個開關，不會記得那台今天走的是哪條路。
+  if (ignoreSize) args.push('--ignore-size');
   return args;
 }
 
@@ -230,6 +238,11 @@ export function viewerTitle(r: FormApplyResult): string {
     // 2026-08-06 起尺寸不符不再自動選（見 C# 的 PrinterFormPolicy），所以文案要同時講
     // 「沒幫你選」與「怎麼自救」——只說「請重建」會讓使用者以為這次還是選好了。
     return `列印預覽 — ⚠ 紙張「${r.form}」尺寸不符、未自動選用（請依 IT 手冊重建），請在列印對話框手動選紙`;
+  }
+  if (r.result === 'mismatch-applied') {
+    // 使用者自己開了「不檢查紙張尺寸」⇒ 這不是故障，**不掛 ⚠**（掛了就會被當成又壞了）。
+    // 但仍然要講，因為它會靜默裁掉超出表單的內容——標題是唯一在列印前看得到的載體。
+    return `列印預覽 — 已選用紙張「${r.form}」（尺寸與報表不符，依設定不檢查）`;
   }
   if (r.result === 'not-found') {
     return `列印預覽 — ⚠ 印表機沒有「${r.form}」紙張設定，請在列印對話框手動選紙`;
@@ -290,12 +303,17 @@ export function logFields(r: FormApplyResult): Record<string, unknown> {
 /**
  * 只有真的動到驅動設定才需要記還原快照。
  *
- * `exact` 是唯一會寫入的結果——2026-08-06 起 `mismatch` 與 `skipped-virtual` 都只回報不寫入
- * （見 C# 的 `PrinterFormPolicy`）。`unchanged`／`not-found`／各種失敗本來就沒動過。
- * helper 在不寫入時不回 `prev`，所以這裡的 `prev` 檢查是第二道保險，不是主要判準。
+ * 會寫入的結果有兩個：`exact`，以及 2026-09-06 起使用者開了「不檢查紙張尺寸」時的
+ * `mismatch-applied`。其餘（`mismatch`／`skipped-virtual`／`not-found`／各種失敗）都只回報不寫入
+ * （見 C# 的 `PrinterFormPolicy`）。helper 在不寫入時不回 `prev`，所以這裡的 `prev` 檢查是
+ * 第二道保險，不是主要判準。
+ *
+ * ⚠️ **加新的「會寫入」結果時一定要回來改這裡**：漏掉的後果不是列印失敗，而是把一張
+ * 已知尺寸不對的紙**永久留在使用者的每使用者預設 DEVMODE 裡**，外溢到 Word/Excel——
+ * 而且沒有任何錯誤訊息。2026-09-06 加 `mismatch-applied` 時就差點漏掉。
  */
 export function needsRestore(r: FormApplyResult): boolean {
-  return r.result === 'exact' && r.prev !== undefined;
+  return (r.result === 'exact' || r.result === 'mismatch-applied') && r.prev !== undefined;
 }
 
 /** helper 的 restore 子命令參數。 */

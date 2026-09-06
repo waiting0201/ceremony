@@ -43,7 +43,10 @@ internal static class DialogPrinter
         DevModeSource Source,
         PrintScalePolicy.ScaleMode Scale,
         string? JobName,
-        string? CalibrationPath = null);
+        string? CalibrationPath = null,
+        // 2026-09-06 使用者要求的「自動選紙只讀名稱」開關（--ignore-size，預設關）。
+        // 與 NoForm 是兩個獨立的軸：NoForm ＝完全不選紙，這個是「選、但不看尺寸」。
+        bool FormIgnoreSize = false);
 
     /// <summary>一行 NDJSON 的內容。呼叫端負責序列化。</summary>
     internal sealed record Line(string Event, IReadOnlyDictionary<string, object?> Fields);
@@ -185,7 +188,7 @@ internal static class DialogPrinter
                 Marshal.Copy(src, tmp, 0, total);
                 Marshal.Copy(tmp, 0, dst, total);
 
-                if (!opt.NoForm) SelectForm(dst, opt.ReportType, settings, fields);
+                if (!opt.NoForm) SelectForm(dst, opt.ReportType, settings, fields, opt.FormIgnoreSize);
             }
             finally
             {
@@ -233,9 +236,14 @@ internal static class DialogPrinter
     /// （只有 Exact ＋實體印表機才選）。舊系統是純字串比對、尺寸不符照樣用，而且**靜默降級無提示**。
     /// 保留 9b 的保守規則有兩個理由：一是「靜默套一張已知不對的紙只會讓現場更晚發現表單建錯」，
     /// 二是不改就不必重驗。
+    ///
+    /// <paramref name="ignoreSize"/>（2026-09-06，預設 false）打開時就退回舊系統那種純名稱比對——
+    /// 但**不是靜默的**：`formResult` 寫 <c>mismatch-applied</c>、`formMismatchMm` 照樣記差值，
+    /// 對話框開著時也照樣提示。舊系統的問題從來不是「用了尺寸不符的表單」，是「沒人知道它用了」。
     /// </remarks>
     private static void SelectForm(
-        IntPtr pDevMode, string? reportType, PrinterSettings settings, Dictionary<string, object?> fields)
+        IntPtr pDevMode, string? reportType, PrinterSettings settings, Dictionary<string, object?> fields,
+        bool ignoreSize = false)
     {
         if (string.IsNullOrWhiteSpace(reportType)) return;
         if (!ReportPageSizes.TryGet(reportType, out var page)) return;
@@ -261,9 +269,9 @@ internal static class DialogPrinter
             }
         }
 
-        var decision = PrinterFormPolicy.Decide(match.Match, IsVirtual(settings));
+        var decision = PrinterFormPolicy.Decide(match.Match, IsVirtual(settings), ignoreSize);
 
-        if (decision != PrinterFormPolicy.FormApplyDecision.Apply)
+        if (!PrinterFormPolicy.WillApply(decision))
         {
             fields["formResult"] = PrinterFormPolicy.ToResult(decision);
 
@@ -284,8 +292,13 @@ internal static class DialogPrinter
         Marshal.WriteInt16(pDevMode, NativeMethods.OffsetPaperWidth, 0);
         Marshal.WriteInt32(pDevMode, NativeMethods.OffsetFields, (int)DevModePaperFields.ForFormSelection(cur));
 
-        fields["formResult"] = "exact";
+        fields["formResult"] = PrinterFormPolicy.AppliedResult(decision);
         fields["formKind"] = kind;
+
+        // 明知不符還是選了 ⇒ 差值一定要留下。這一格是日後回頭查「印出來少一截」時唯一的線索，
+        // 而那正是 2026-09-03 那份 log 能查出普桌資料卡 5mm 的方式。
+        if (decision == PrinterFormPolicy.FormApplyDecision.ApplyIgnoringSize)
+            fields["formMismatchMm"] = $"{match.WidthDiffMm:0.#}x{match.HeightDiffMm:0.#}";
     }
 
     /// <summary>

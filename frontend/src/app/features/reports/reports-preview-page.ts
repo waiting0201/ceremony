@@ -317,6 +317,24 @@ export class ReportsPreviewPage implements OnInit, OnDestroy {
     }
   }
 
+  /**
+   * 「檢查紙張尺寸」開關（2026-09-06 使用者要求「自動選紙只讀紙張名稱」）。
+   *
+   * 舊 bridge 沒有這個方法時 service 會回 null；**這裡就不動狀態**——把 signal 設成 null
+   * 會讓整格開關從畫面上消失，使用者按一下就少了兩顆鈕，那比按了沒反應更難理解。
+   */
+  protected async togglePrintFormSizeCheck(): Promise<void> {
+    const cur = this.printForm();
+    if (!cur || this.printFormBusy()) return;
+    this.printFormBusy.set(true);
+    try {
+      const next = await this.print.setPrintFormIgnoreSize(!cur.ignoreSize);
+      if (next) this.printForm.set(next);
+    } finally {
+      this.printFormBusy.set(false);
+    }
+  }
+
   /** 把目前預覽中的 PDF 開在列印預覽視窗，使用者按工具列列印鈕走 Windows 原生對話框。 */
   protected async printPreview(): Promise<void> {
     const blob = this.currentBlob;

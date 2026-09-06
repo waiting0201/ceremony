@@ -130,6 +130,19 @@ export class PrintService {
   }
 
   /**
+   * 「不檢查紙張尺寸」開關（2026-09-06 使用者要求）。與上面那顆同一套作法：
+   * 讀不到就回 null、UI 那一格不顯示，絕不讓一個排障開關拖垮列印頁。
+   *
+   * ⚠️ 用 `?.()` 的理由同 `printPath()`：舊版 bridge 沒有這個方法時是**同步** TypeError，
+   * `.catch()` 掛不上去。
+   */
+  async setPrintFormIgnoreSize(ignore: boolean): Promise<PrintFormState | null> {
+    const bridge = ceremony();
+    if (!bridge?.setPrintFormIgnoreSize) return null;
+    return (await bridge.setPrintFormIgnoreSize(ignore).catch(() => null)) ?? null;
+  }
+
+  /**
    * 目前走的是哪一條列印路徑（決策 11）。**唯讀**——2026-08-29 起沒有 setter，
    * 唯一入口是 `config.json` 的 `printViaDialog`（畫面上那顆切換鈕已移除，見該欄位註解）。
    * 非 Electron 或讀取失敗回 null，UI 就不顯示依賴它的那幾格——與 printFormState 同一套作法。

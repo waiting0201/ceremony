@@ -74,6 +74,13 @@ export interface PrintResult {
  */
 export interface PrintFormState {
   enabled: boolean;
+  /**
+   * 「不檢查紙張尺寸」開著沒有（2026-09-06 使用者要求，預設關）。
+   *
+   * 打開之後自動選紙只比對表單名稱；**紙張幾何從此以驅動那張表單為準**，
+   * 超出它的內容會被靜默裁掉。用途是「表單尺寸一時改不掉、但今天就要印」。
+   */
+  ignoreSize: boolean;
   blockedAll: boolean;
   blockedPrinters: number;
 }
@@ -99,6 +106,8 @@ export interface CeremonyBridge {
   /** 自動選紙的現場開關（決策 9d）：讀狀態 / 開關；打開時一併清掉失敗印表機黑名單。 */
   getPrintFormState(): Promise<PrintFormState>;
   setPrintFormEnabled(enabled: boolean): Promise<PrintFormState>;
+  /** 自動選紙要不要檢查紙張尺寸（2026-09-06）。與上面那顆是兩個獨立的軸。 */
+  setPrintFormIgnoreSize(ignore: boolean): Promise<PrintFormState>;
   /**
    * 排障：叫出 Windows 的「列印喜好設定」（預設印表機）。
    *

@@ -32,6 +32,8 @@ contextBridge.exposeInMainWorld('ceremony', {
   /** 自動選紙：開／關；打開時同時清掉失敗印表機黑名單（＝現場的「再試一次」） */
   setPrintFormEnabled: (enabled: boolean) =>
     ipcRenderer.invoke('ceremony:setPrintFormEnabled', enabled),
+  setPrintFormIgnoreSize: (ignore: boolean) =>
+    ipcRenderer.invoke('ceremony:setPrintFormIgnoreSize', ignore),
   /** 排障：叫出 Windows 的「列印喜好設定」，讓使用者改一次紙覆寫掉壞掉的驅動設定 */
   openPrinterPreferences: () => ipcRenderer.invoke('ceremony:openPrinterPreferences'),
   /** 列印方式：檢視器（舊）／對話框（決策 11）。per-machine，不是 per-click */
