@@ -25,24 +25,56 @@ public sealed class PrinterFormMatcherTests
     // ───────────────────────── 對照表完整性 ─────────────────────────
 
     [Fact]
-    public void Every_report_type_has_a_distinct_non_empty_form_name()
+    public void Every_report_type_has_a_non_empty_form_name()
     {
-        var names = ReportPageSizes.All.Values.Select(v => v.FormName).ToList();
-
-        names.Should().OnlyContain(n => !string.IsNullOrWhiteSpace(n));
-        names.Should().OnlyHaveUniqueItems("表單名是驅動比對的 key，重複會讓兩種報表搶同一張紙");
+        ReportPageSizes.All.Values.Select(v => v.FormName)
+            .Should().OnlyContain(n => !string.IsNullOrWhiteSpace(n));
     }
 
     [Fact]
-    public void Datacard_and_worshipcard_share_a_size_but_not_a_form_name()
+    public void 只有明列的組合可以共用表單名()
     {
-        // 尺寸相同（21×15.0）卻是不同的紙——名稱是唯一能分辨的東西。
+        // 2026-09-06 起 FormName **不必唯一**——它回答的是「印在哪一種紙上」，不是「這是哪份報表」。
+        // 但共用必須是**明列**的決定：這條把「刻意共用」與「手滑貼成同名」分開，
+        // 後者仍然會紅（那會讓兩種報表搶同一張紙，而且沒有任何訊號）。
+        var shared = ReportPageSizes.All
+            .GroupBy(kv => kv.Value.FormName, StringComparer.Ordinal)
+            .Where(g => g.Count() > 1)
+            .ToDictionary(g => g.Key, g => g.Select(kv => kv.Key).OrderBy(k => k, StringComparer.Ordinal).ToList());
+
+        shared.Should().HaveCount(1, "目前只有資料卡那一組是刻意共用的");
+        shared["資料卡"].Should().BeEquivalentTo(["datacard", "worshipcard"]);
+    }
+
+    [Fact]
+    public void Datacard_and_worshipcard_share_both_the_size_and_the_form()
+    {
+        // **2026-09-06 推翻先前的「尺寸相同卻是不同的紙、名稱是唯一能分辨的東西」。**
+        // 那句話的前提是「兩張是不同的紙」，而它從來沒有成立過：兩者同尺寸、同一種白卡紙、
+        // 同一個紙匣，兩支 renderer 也都是 template 全印（2026-07-18 起不依賴預印卡紙）
+        // ⇒ 驅動端沒有任何需要分辨的東西。共用之後現場少建一張表單，
+        // 也把一個**紙匣指派名額**還回去（決策 9f：那是硬限制）。
         ReportPageSizes.TryGet("datacard", out var card).Should().BeTrue();
         ReportPageSizes.TryGet("worshipcard", out var worshipCard).Should().BeTrue();
 
         card.WidthCm.Should().Be(worshipCard.WidthCm);
         card.HeightCm.Should().Be(worshipCard.HeightCm);
-        card.FormName.Should().NotBe(worshipCard.FormName);
+        card.FormName.Should().Be(worshipCard.FormName);
+        card.FormName.Should().Be("資料卡");
+    }
+
+    [Fact]
+    public void 共用表單名不會讓兩種報表撈到不同的紙()
+    {
+        // 共用之後最該確認的一件事：同一張驅動表單，兩個 reportType 都要命中同一格 Kind。
+        var forms = new[] { Form("資料卡", 827, 591, kind: 301) };
+
+        foreach (var reportType in new[] { "datacard", "worshipcard" })
+        {
+            var r = PrinterFormMatcher.Match(reportType, forms);
+            r.Match.Should().Be(PrinterFormMatcher.FormMatch.Exact, "{0} 應該命中共用的那張表單", reportType);
+            r.Form!.Value.Kind.Should().Be(301);
+        }
     }
 
     // ───────────────────────── 舊表單分類（容差的行為鎖） ─────────────────────────
@@ -118,8 +150,15 @@ public sealed class PrinterFormMatcherTests
     [Fact]
     public void Same_size_form_with_a_different_name_is_never_substituted()
     {
-        // 「資料卡」與「普桌資料卡」尺寸完全相同——靜默代換會讓報表印在別種紙上而沒有任何訊號。
-        PrinterFormMatcher.Match("worshipcard", [Form("資料卡", 827, 591)])
+        // 尺寸吻合**不構成**代換的理由：靜默換一張紙會讓報表印在別種紙上而沒有任何訊號。
+        // 這條的原始例子是「資料卡」對「普桌資料卡」，2026-09-06 那兩張改成刻意共用同一個表單名
+        // 之後不再適用——**但規則本身沒有變**，所以改用另一組同尺寸異名的真實配對：
+        // 收據與校正頁都是 21×29.7，名字分別是「收據」與「A4」。
+        PrinterFormMatcher.Match("receipt", [Form("A4", 827, 1170)])
+            .Match.Should().Be(PrinterFormMatcher.FormMatch.NotFound);
+
+        // 反過來也一樣：校正頁不會去用「收據」那張紙。
+        PrinterFormMatcher.Match("calibration", [Form("收據", 827, 1170)])
             .Match.Should().Be(PrinterFormMatcher.FormMatch.NotFound);
     }
 

@@ -982,8 +982,9 @@ export class SignupEditFormComponent implements OnInit {
    * 邊界 0、100% 由主行程指定），瀏覽器退回開新分頁預覽。
    *
    * 卡別依報名類型自動分流（見 `dataCardReportType`）：普桌→ worshipcard、其餘→ datacard。
-   * 兩者紙張同為 21×15cm 但**驅動 form 名不同**（「資料卡」/「普桌資料卡」），
-   * 自動選紙不可互相替代（見 backend `PrinterFormMatcher.cs`）。
+   * 兩者紙張同為 21×15cm、**驅動表單也共用同一張「資料卡」**（2026-09-06 起，見 backend
+   * `ReportPageSizes`）——所以挑錯卡別不會印在錯的紙上，但**版面完全不同**
+   * （普桌資料卡左半是葫蘆牌位預覽），印錯仍然要重印一張。
    */
   async printDataCard(): Promise<void> {
     const id = this.lastCreatedSignupId();

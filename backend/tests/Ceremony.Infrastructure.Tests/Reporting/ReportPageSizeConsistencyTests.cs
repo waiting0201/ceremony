@@ -52,8 +52,11 @@ public sealed class ReportPageSizeConsistencyTests
     {
         // 表單名是 Ceremony.PrintForm 拿去比對驅動紙張清單的 key（見 PrinterFormMatcher）。
         // 新增第 7 種報表卻忘了給名字，失敗模式會是「現場印在 A4 上」——這裡把它變成 build 失敗。
+        // ⚠️ 2026-09-06 起**不再要求唯一**：用同一種紙的報表就該指向同一張表單
+        // （datacard／worshipcard）。「哪些可以共用」由 PrinterFormMatcherTests 明列鎖住，
+        // 那條才擋得住「手滑貼成同名」——這裡只管「有沒有名字」。
         ReportPageSizes.All.Values.Select(v => v.FormName).Should()
-            .OnlyContain(n => !string.IsNullOrWhiteSpace(n)).And.OnlyHaveUniqueItems();
+            .OnlyContain(n => !string.IsNullOrWhiteSpace(n));
     }
 
     [Theory]
