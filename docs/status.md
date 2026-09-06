@@ -7,14 +7,14 @@ related_docs:
   - blueprints/README.md
   - workflows/feature-development.md
 keywords: [status, 狀態, 進度, todo, backlog, in-progress, blocked, done, roadmap]
-last_updated: 2026-09-06 (普桌資料卡與資料卡共用同一張驅動表單〔決策 9h，現場自訂表單 6→5 張〕；同日先前 自動選紙新增「檢查紙張尺寸：開／關」開關〔決策 9g，預設關＝行為不變〕；同日先前 普桌資料卡尺寸問號結案——現場回覆「尺寸沒改到」，實體卡紙 210×150 同資料卡，程式端本來就對；順手清掉散在 glossary / business-rules-implicit / visual-design 與四處 code comment 的 21×14.8 腐化)
+last_updated: 2026-09-06 (**發版 v2.7.2**〔frontend/package.json 2.7.1→2.7.2、本檔標頭 Current Version、Recently Done 兩筆標上版本——發版三件事〕；同日先前 普桌資料卡與資料卡共用同一張驅動表單〔決策 9h，現場自訂表單 6→5 張〕；同日先前 自動選紙新增「檢查紙張尺寸：開／關」開關〔決策 9g，預設關＝行為不變〕；同日先前 普桌資料卡尺寸問號結案——現場回覆「尺寸沒改到」，實體卡紙 210×150 同資料卡，程式端本來就對；順手清掉散在 glossary / business-rules-implicit / visual-design 與四處 code comment 的 21×14.8 腐化)
 
 
 ---
 
 > 本檔由 Claude **自動維護**。任務開始/完成/卡住都必須更新。新增項目也要寫入。詳細規則見 [../CLAUDE.md](../CLAUDE.md) 「狀態追蹤規則」。
 
-**Current Version**: `v2.7.1`（SemVer；版號單一真實來源為 `frontend/package.json`，UI 自動連動；規範見 [conventions.md](conventions.md) 「軟體版本規範」）
+**Current Version**: `v2.7.2`（SemVer；版號單一真實來源為 `frontend/package.json`，UI 自動連動；規範見 [conventions.md](conventions.md) 「軟體版本規範」）
 
 ## 🔄 In Progress
 
@@ -268,7 +268,7 @@ last_updated: 2026-09-06 (普桌資料卡與資料卡共用同一張驅動表單
 
 > 最近完成的項目（保留最近 10 項或 30 天，滿了搬到 Archive）
 
-- [x] **普桌資料卡與資料卡共用同一張驅動表單 —— 現場要建的自訂表單 6 張變 5 張** — Done 2026-09-06
+- [x] **普桌資料卡與資料卡共用同一張驅動表單 —— 現場要建的自訂表單 6 張變 5 張** — Done 2026-09-06（**v2.7.2**）
   - **使用者提議**：「普桌資料卡自動選紙名稱可否直接讀『資料卡』與資料卡共用？因為尺寸一樣，若可行就不用再多設一個紙張尺寸了。」
   - **可行，而且應該這樣做**。成立條件是三個「同」且三個都成立：同尺寸（21×15）、**同一種實體紙**（白卡紙——兩支 renderer 從 2026-07-18 起都是 template 全印、不依賴預印卡紙）、同一個紙匣。`dmPaperSize` 要的是「哪一種紙」，不是「哪一份報表」。
   - **收穫不只少建一張**：更值錢的是**紙匣指派名額**（決策 9f 的硬限制，實務上只指派得了兩三張）——共用等於還回一個名額。那個「治標治不完」的問題第一次被縮小，而不是繞過。
@@ -279,7 +279,7 @@ last_updated: 2026-09-06 (普桌資料卡與資料卡共用同一張驅動表單
   - **驗證**：dotnet **454 / 151 / 78** 全綠（政策鎖改寫 +2）、npm 274 綠、`ng build` 與 electron `tsc` 0 錯誤。
   - **文件**：[print-channel-electron.md](blueprints/print-channel-electron.md) 決策 **9h**、[infrastructure.md](design/infrastructure.md)（runbook 6→5 張＋紙匣指派段的連帶）、[glossary](glossary.md)、[business-rules-implicit](business-rules-implicit.md)、[pending-verification](workflows/pending-verification.md)（**B30 前提更新**：現在應該直接跳 `exact`，那顆開關備而不用）。
 
-- [x] **自動選紙新增「檢查紙張尺寸：開／關」開關（預設開＝行為不變）** — Done 2026-09-06
+- [x] **自動選紙新增「檢查紙張尺寸：開／關」開關（預設開＝行為不變）** — Done 2026-09-06（**v2.7.2**）
   - **使用者要求**：「自動選紙可否設定不檢查紙張尺寸呢？由我們設定的為主（只要讀紙張名稱）。」
   - **先修正了前提**：「只讀名稱選表單」與「以我們設定的尺寸為主」是**相反**的兩件事。選中表單 ＝ 寫 `dmPaperSize` ＝ 表單 ID，同時必須把 `dmPaperWidth/Length` 歸零（決策 9a）⇒ 紙張幾何以**驅動那張表單**為準；真正「以我們的尺寸為主」的是決策 12 ③ 的自訂寬高退路，而開關打開後就不再走它。開關實際買到的是**紙匣**（表單至紙匣指派只認表單 ID）。
   - **而且「以我們的為主」在那台機器上本來就不成立**：2026-09-03 的 log 裡我們寫的自訂尺寸是 210×148，`GetDeviceCaps` 卻量到 149.9／144.9 ⇒ **那台驅動根本沒吃我們的自訂尺寸**。這是本開關值得存在的實證理由。
@@ -316,7 +316,7 @@ last_updated: 2026-09-06 (普桌資料卡與資料卡共用同一張驅動表單
   - 文件：[prepay-loading.md](blueprints/prepay-loading.md)（§複製欄位改寫＋歷史脈絡保留）、[post-prepay-load.md](blueprints/api-endpoints/post-prepay-load.md)（step 4 SQL、forward 對照表該列改標「刻意偏離」）、[load-prepay-form.md](blueprints/legacy-coverage/load-prepay-form.md)（本 form 自此有一項有意識的行為差異）。
   - ⏳ **待現場複驗**：實際拿 115 年中元 → 秋季跑一次，確認電話/堂號與那一季一致。
 
-- [x] **現場實測紙張尺寸 ＋ 列印位置客訴四項** — Done 2026-09-04
+- [x] **現場實測紙張尺寸 ＋ 列印位置客訴四項** — Done 2026-09-04（v2.7.1）
   - **起點是「無法自動選紙」**：現場推斷「設定的紙張尺寸與系統內的紙張尺寸不完全相同」，回報實體尺寸為資料卡／普桌資料卡 **210×150**、普桌 105×150、薦牌 115×255。查證後——薦牌本來就是 115×255（相符）；資料卡／普桌資料卡程式裡寫的是 A5 的 **210×148**，差 2mm ⇒ 超過 `PrinterFormMatcher` 的 ±0.5mm 容差 ⇒ `formResult` = `mismatch` ⇒ 依決策 9b 不寫入每使用者預設 DEVMODE ⇒ **退回手動選紙**。這正是現場症狀的根因，已改為 `15.0`（`ReportPageSizes` + 兩個 renderer）。
   - **普桌改成 10.5×15cm，內容整組等比縮 0.5**（使用者確認實體紋飾紙尺寸後指定「普桌要改 105x150」）。做法：頁面改 10.5×15，**§14–§19 的座標／字級／格高字面值一行未動**，改在 `DrawName`／`DrawNumber`／背景圖三個出口統一乘 `WorshipRenderer.Scale = 0.5` ＋ `OffsetYCm = 0.1`（等比縮後 14.8 高垂直置中於 15.0）。等比而非分軸拉滿（葫蘆是圖，非等比會變形）；字級同乘 Scale ⇒ 排版邏輯零改動、座標表仍是權威。
   - ⚠️ **普桌 §14–§19 的實體套印驗收整組作廢，要重跑**（[A15](workflows/pending-verification.md)，本輪最需要看的一張）。另一個連帶：墨跡最靠紙緣 6.2 → **4.2mm**（PrintSim 六變體實測）＝典型雷射機不可列印邊界 ⇒ 送印會跳 `marginRisk = clipped`，**不是誤報**。
