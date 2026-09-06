@@ -11,7 +11,8 @@ namespace Ceremony.Infrastructure.Reporting;
 /// 白紙即可列印，不依賴預印卡紙。
 /// </summary>
 /// <remarks>
-/// 全新報表（舊系統無對應 RDLC）。樣板：reference/template/普桌資料卡.jpg（A5 橫 21×14.8cm，200 DPI）。
+/// 全新報表（舊系統無對應 RDLC）。樣板：reference/template/普桌資料卡.jpg（200 DPI 掃描，21×14.8cm）
+/// —— ⚠️ 那是**掃描件**的尺寸，實體卡紙是 21×15cm（同資料卡，見 <see cref="PageHeightCm"/>）。
 /// Spec: docs/blueprints/printing-reports-positions.md §20 普桌資料卡
 /// Blueprint: docs/blueprints/printing-reports.md「普桌資料卡」
 ///

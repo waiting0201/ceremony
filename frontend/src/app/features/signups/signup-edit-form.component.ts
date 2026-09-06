@@ -978,11 +978,11 @@ export class SignupEditFormComponent implements OnInit {
 
   /**
    * 列印剛新增那一筆的資料卡（對齊舊 `btnPrintDataCard_Click:371-404`，該處以 `CurrentSignupID`
-   * 取 SignupView 後送印）。走 PrintService：Electron 跳列印對話框後直接送印（紙張 21×14.8cm、
+   * 取 SignupView 後送印）。走 PrintService：Electron 跳列印對話框後直接送印（紙張 21×15cm、
    * 邊界 0、100% 由主行程指定），瀏覽器退回開新分頁預覽。
    *
    * 卡別依報名類型自動分流（見 `dataCardReportType`）：普桌→ worshipcard、其餘→ datacard。
-   * 兩者紙張同為 21×14.8cm 但**驅動 form 名不同**（「資料卡」/「普桌資料卡」），
+   * 兩者紙張同為 21×15cm 但**驅動 form 名不同**（「資料卡」/「普桌資料卡」），
    * 自動選紙不可互相替代（見 backend `PrinterFormMatcher.cs`）。
    */
   async printDataCard(): Promise<void> {
