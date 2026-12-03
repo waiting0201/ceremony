@@ -1632,7 +1632,8 @@ public sealed class RendererSmokeTests
 
         // (2) 往者 1 位／2 位下移 0.1cm；矩陣與共用中心線不動
         TabletRenderer.DeadFewShiftY.Should().Be(0.1);
-        TabletRenderer.DeadOneShiftX.Should().Be(0.1);
+        // 2026-12-03 客訴左移 0.1cm 收回 ⇒ 0（1 位回到共用中心線），見 Tablet_DeadOne_ShiftedBackLeft_20261203
+        TabletRenderer.DeadOneShiftX.Should().Be(0.0);
         TabletRenderer.DeadCenterX.Should().Be(5.735, "1/2/3+ 位共用的中心線不動——右移只給 1 位");
 
         // (3) ★ 核心：下界沒有跟著下移
@@ -1814,6 +1815,33 @@ public sealed class RendererSmokeTests
             ShouldBePdf(pdf);
             DumpIfRequested(pdf, $"worship_halfsheet_{tag}.pdf");
         }
+    }
+
+    // ★ 2026-12-03（v2.7.3）客訴：薦牌往者 1 位左移 0.1cm、文牒地址左移 0.2cm。
+    [Fact]
+    public void Tablet_DeadOne_And_TextAddress_ShiftedLeft_20261203()
+    {
+        // 薦牌往者 1 位：9/4 的右移 0.1 收回 ⇒ 與 2 位／矩陣同一條中心線
+        TabletRenderer.DeadOneShiftX.Should().Be(0.0);
+        TabletRenderer.DeadCenterX.Should().Be(5.735, "共用中心線不動——只有 1 位這一支移動");
+
+        // 文牒地址：單欄 Left 25.7 → 25.5（鎖的是帶右緣，折兩欄時整條帶一起移）
+        TextRenderer.AddressBandRight.Should().BeApproximately(26.25, 1e-9);
+        (TextRenderer.AddressBandRight - 0.75).Should().BeApproximately(25.5, 1e-9);
+        TextRenderer.AddressBandRight.Should().BeLessThan(TextRenderer.PageWidthCm, "帶右緣仍在頁內");
+
+        // 兩張都還印得出來，落地供實體複驗
+        var tablet = new TabletRenderer().Render(new TabletData(
+            "601", null, null, N("王大明"), N("王小明", "王小華", "王小英"), 0.8, TabletTemplate.One));
+        ShouldBePdf(tablet);
+        DumpIfRequested(tablet, "tablet_dead1_20261203.pdf");
+
+        var text = new TextRenderer().Render(new TextData(
+            Number: "信1", HallNameFirst: "甲", HallNameSecond: "堂",
+            DeadNames: N("亡一", "亡二"), LivingNames: N("陽一", "陽二"),
+            Address: "台北市中山區民族東路161號5樓", Template: TextTemplate.Two));
+        ShouldBePdf(text);
+        DumpIfRequested(text, "text_address_20261203.pdf");
     }
 
     // ★ 2026-12-03（v2.7.3）回歸鎖：普桌 A4 版＝ v2.7.0 以前的普桌。

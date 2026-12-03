@@ -241,13 +241,16 @@ public sealed class TabletRenderer
     /// </remarks>
     internal const double DeadFewShiftY = 0.1;
 
-    /// <summary>2026-09-04 客訴：往者**只有 1 位**時再右移 0.1cm（2 位與 3+ 位矩陣不同步）。</summary>
+    /// <summary>往者**只有 1 位**時相對共用中心線的額外水平位移（2 位與 3+ 位矩陣不同步）。</summary>
     /// <remarks>
+    /// 沿革：2026-09-04 客訴右移 0.1cm（0 → 0.1）→ **2026-12-03 客訴左移 0.1cm（0.1 → 0）**，
+    /// 即回到與 2 位／矩陣同一條中心線 <see cref="DeadCenterX"/>。常數刻意保留（值為 0）：
+    /// 它是「只動 1 位」的唯一改點，下次再調不必重新發明。
     /// 邊界複核（最大字級 0.8cm、含 <see cref="GlobalShiftX"/>）：中心線 5.735+0.1＝5.835，
     /// 右緣 5.835+0.4−0.25＝5.985 &lt; 窗框內緣 7.163 ✅、左緣 5.835−0.4−0.25＝5.185 &gt; 4.191 ✅。
     /// 刻意不動 <see cref="DeadCenterX"/>：那個常數是 1/2/3+ 位共用的，改它會把 2 位與矩陣一起帶走。
     /// </remarks>
-    internal const double DeadOneShiftX = 0.1;
+    internal const double DeadOneShiftX = 0.0;
 
     /// <summary>1 位／2 位往者的可用高（3+ 位走 <see cref="DeadMatrixHeight"/>，起點低 0.2cm）。</summary>
     /// <remarks>起點下移 <see cref="DeadFewShiftY"/> 而下界不動 ⇒ 可用高同步扣掉那 0.1cm。</remarks>
@@ -291,7 +294,7 @@ public sealed class TabletRenderer
                 var avail = DeadGapHeight;
                 var f = VerticalText.GroupFontPt(paraPt, (d[0], avail));
                 var fontCm = f / PointsPerCm;
-                // 2026-09-04 客訴：下移 DeadFewShiftY、右移 DeadOneShiftX（只有 1 位這一支）。
+                // 2026-09-04 客訴：下移 DeadFewShiftY、右移 DeadOneShiftX（只有 1 位這一支；12-03 左移收回為 0）。
                 DrawText(layers, DeadGapTop + DeadFewShiftY - marginCompensation,
                     DeadCenterX + DeadOneShiftX - fontCm / 2, 0.8, avail, f, d[0], vertical: true);
                 break;

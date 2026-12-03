@@ -7,7 +7,7 @@ related_docs:
   - blueprints/README.md
   - workflows/feature-development.md
 keywords: [status, 狀態, 進度, todo, backlog, in-progress, blocked, done, roadmap]
-last_updated: 2026-12-03 (**發版 v2.7.3**〔frontend/package.json 2.7.2→2.7.3、本檔 Current Version、Recently Done 一筆〕：普桌新增 A4 四合一版 `worshipa4`，修「4 合 1 印出來葫蘆縮小」；先前 2026-09-06 **發版 v2.7.2**〔frontend/package.json 2.7.1→2.7.2、本檔標頭 Current Version、Recently Done 兩筆標上版本——發版三件事〕；同日先前 普桌資料卡與資料卡共用同一張驅動表單〔決策 9h，現場自訂表單 6→5 張〕；同日先前 自動選紙新增「檢查紙張尺寸：開／關」開關〔決策 9g，預設關＝行為不變〕；同日先前 普桌資料卡尺寸問號結案——現場回覆「尺寸沒改到」，實體卡紙 210×150 同資料卡，程式端本來就對；順手清掉散在 glossary / business-rules-implicit / visual-design 與四處 code comment 的 21×14.8 腐化)
+last_updated: 2026-12-03 (v2.7.3 再加：薦牌往者 1 位左移 0.1、文牒地址左移 0.2；**發版 v2.7.3**〔frontend/package.json 2.7.2→2.7.3、本檔 Current Version、Recently Done 一筆〕：普桌新增 A4 四合一版 `worshipa4`，修「4 合 1 印出來葫蘆縮小」；先前 2026-09-06 **發版 v2.7.2**〔frontend/package.json 2.7.1→2.7.2、本檔標頭 Current Version、Recently Done 兩筆標上版本——發版三件事〕；同日先前 普桌資料卡與資料卡共用同一張驅動表單〔決策 9h，現場自訂表單 6→5 張〕；同日先前 自動選紙新增「檢查紙張尺寸：開／關」開關〔決策 9g，預設關＝行為不變〕；同日先前 普桌資料卡尺寸問號結案——現場回覆「尺寸沒改到」，實體卡紙 210×150 同資料卡，程式端本來就對；順手清掉散在 glossary / business-rules-implicit / visual-design 與四處 code comment 的 21×14.8 腐化)
 
 
 ---
@@ -267,6 +267,13 @@ last_updated: 2026-12-03 (**發版 v2.7.3**〔frontend/package.json 2.7.2→2.7.
 ## ✅ Recently Done
 
 > 最近完成的項目（保留最近 10 項或 30 天，滿了搬到 Archive）
+
+- [x] **列印位置微調兩項：薦牌往者 1 位左移 0.1cm、文牒地址左移 0.2cm** — Done 2026-12-03（**v2.7.3**）
+  - **使用者指定**；「1 個名字」經確認是**往者**（不是陽上）。
+  - **薦牌**：`DeadOneShiftX` 0.1 → **0** ＝ 把 2026-09-04 那次「1 位右移 0.1」收回，回到與 2 位／矩陣共用的中心線；下移 0.1 不變。常數保留為 0（唯一改點）。
+  - **文牒**：地址帶右緣抽成 `TextRenderer.AddressBandRight`（原為區域常數），單欄 Left 25.7 → **25.5**；折兩欄整條一起移。
+  - **驗證**：dotnet **454 / 154 / 78** 全綠（新增 `Tablet_DeadOne_And_TextAddress_ShiftedLeft_20261203`）。
+  - **待現場**：[pending-verification.md](workflows/pending-verification.md) **A17**。文件：[printing-reports-positions.md](blueprints/printing-reports-positions.md) 薦牌／文牒兩段。
 
 - [x] **普桌新增「A4 四合一」版，修 4 合 1 批次印出來葫蘆縮小** — Done 2026-12-03（**v2.7.3**）
   - **現場回報**：「印表機設定沒變，批次照舊用 A4 紙＋多頁合併 4 合 1 印普桌，這次葫蘆卻縮小了；自動選紙開或關都一樣不對。」（另有印表機是少量單張直接印在小紙上）

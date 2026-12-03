@@ -33,6 +33,14 @@ public sealed class TextRenderer
     internal const double PageWidthCm = 36.5;
     internal const double PageHeightCm = 26.2;
 
+    /// <summary>直書地址嵌入帶的**右緣**（cm）——單欄時 Left ＝ 本值 − 0.75。</summary>
+    /// <remarks>
+    /// 鎖右緣而不是 Left：折兩欄時帶往左擴、Left 會變，右欄恆在預印「臺灣」正下方才是不變式。
+    /// 沿革（單欄 Left）：RDLC 25.4 →（07-21 右移 0.5）25.9 →（09-04 左移 0.2）25.7 →
+    /// **（2026-12-03 左移 0.2）25.5**。左移是遠離頁右緣（36.5），不會碰到不可列印邊界。
+    /// </remarks>
+    internal const double AddressBandRight = 25.5 + 0.75;   // 26.25
+
     // 亡/陽姓名起始字級（cm）。RDLC 原 0.8，2026-07-18 曾依客訴加大到 0.9；2026-07-21 客訴
     // 改回「往者/陽上統一 0.8cm」。上限受欄距 0.91251cm 制約（直書字寬≈字級，再大會蓋到隔壁欄），
     // 且維持 > 地址字級（0.75cm，0.8 > 0.75 ✓）。
@@ -190,7 +198,8 @@ public sealed class TextRenderer
                         // 2026-09-04 客訴：地址左移 0.2cm（單欄 Left 25.9→25.7）。左移是**遠離**頁右緣、
                         // 也遠離 07-21 為「置中於預印臺灣二字」而右移的那 0.5cm 的上限側，不必回收該次調整。
                         // 折兩欄時整條帶一起左移（右緣恆定的語意不變，只是那條線從 26.65 移到 26.45）。
-                        const double bandRight = 25.7 + 0.75; // 2026-07-21 右移 0.5cm 後，09-04 再左移 0.2cm
+                        // 2026-12-03 客訴：再左移 0.2cm（單欄 Left 25.7→25.5，右緣 26.45→26.25），見 AddressBandRight。
+                        var bandRight = AddressBandRight;
 
                         layers.Layer()
                             .TranslateX((float)(bandRight - bandW), Unit.Centimetre)
