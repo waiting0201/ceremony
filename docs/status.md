@@ -7,7 +7,7 @@ related_docs:
   - blueprints/README.md
   - workflows/feature-development.md
 keywords: [status, 狀態, 進度, todo, backlog, in-progress, blocked, done, roadmap]
-last_updated: 2026-12-03 (v2.7.3 再加：薦牌往者 1 位左移 0.1、文牒地址左移 0.2；**發版 v2.7.3**〔frontend/package.json 2.7.2→2.7.3、本檔 Current Version、Recently Done 一筆〕：普桌新增 A4 四合一版 `worshipa4`，修「4 合 1 印出來葫蘆縮小」；先前 2026-09-06 **發版 v2.7.2**〔frontend/package.json 2.7.1→2.7.2、本檔標頭 Current Version、Recently Done 兩筆標上版本——發版三件事〕；同日先前 普桌資料卡與資料卡共用同一張驅動表單〔決策 9h，現場自訂表單 6→5 張〕；同日先前 自動選紙新增「檢查紙張尺寸：開／關」開關〔決策 9g，預設關＝行為不變〕；同日先前 普桌資料卡尺寸問號結案——現場回覆「尺寸沒改到」，實體卡紙 210×150 同資料卡，程式端本來就對；順手清掉散在 glossary / business-rules-implicit / visual-design 與四處 code comment 的 21×14.8 腐化)
+last_updated: 2026-12-03 (**tag v2.7.3**〔收錄 b38eba2 普桌 A4 四合一、5b4d635 薦牌往者 1 位／文牒地址左移〕；v2.7.3 再加：薦牌往者 1 位左移 0.1、文牒地址左移 0.2；**發版 v2.7.3**〔frontend/package.json 2.7.2→2.7.3、本檔 Current Version、Recently Done 一筆〕：普桌新增 A4 四合一版 `worshipa4`，修「4 合 1 印出來葫蘆縮小」；先前 2026-09-06 **發版 v2.7.2**〔frontend/package.json 2.7.1→2.7.2、本檔標頭 Current Version、Recently Done 兩筆標上版本——發版三件事〕；同日先前 普桌資料卡與資料卡共用同一張驅動表單〔決策 9h，現場自訂表單 6→5 張〕；同日先前 自動選紙新增「檢查紙張尺寸：開／關」開關〔決策 9g，預設關＝行為不變〕；同日先前 普桌資料卡尺寸問號結案——現場回覆「尺寸沒改到」，實體卡紙 210×150 同資料卡，程式端本來就對；順手清掉散在 glossary / business-rules-implicit / visual-design 與四處 code comment 的 21×14.8 腐化)
 
 
 ---
