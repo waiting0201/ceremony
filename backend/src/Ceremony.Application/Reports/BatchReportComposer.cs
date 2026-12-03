@@ -1,3 +1,4 @@
+using Ceremony.Domain.Reports;
 using Ceremony.Application.Signups;
 
 namespace Ceremony.Application.Reports;
@@ -72,6 +73,7 @@ public static class BatchReportComposer
                     "tablet" => renderer.RenderTablet(ReportModelBuilders.Tablet(s)),
                     "text" => renderer.RenderText(ReportModelBuilders.Text(s)),
                     "worship" => renderer.RenderWorship(ReportModelBuilders.Worship(s)),
+                    "worshipa4" => renderer.RenderWorship(ReportModelBuilders.Worship(s), WorshipSheet.A4),
                     "worshipcard" => renderer.RenderWorshipCard(ReportModelBuilders.WorshipCard(s)),
                     _ => throw new InvalidOperationException(),
                 };

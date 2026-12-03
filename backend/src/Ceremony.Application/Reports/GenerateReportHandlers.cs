@@ -1,3 +1,4 @@
+using Ceremony.Domain.Reports;
 using Ceremony.Application.Signups;
 using Ceremony.Domain.Exceptions;
 using Ceremony.Domain.Services;
@@ -134,13 +135,16 @@ public sealed class GenerateTextHandler(ISignupRepository repo, IReportRenderer 
 /// </remarks>
 public sealed class GenerateWorshipHandler(ISignupRepository repo, IReportRenderer renderer)
 {
-    public async Task<(byte[] Pdf, string FileName)> HandleAsync(Guid signupId, CancellationToken ct = default)
+    /// <param name="sheet">10.5×15 單張或 A4（驅動 4 合 1 用），見 <see cref="WorshipSheet"/>。</param>
+    public async Task<(byte[] Pdf, string FileName)> HandleAsync(
+        Guid signupId, WorshipSheet sheet = WorshipSheet.HalfSheet, CancellationToken ct = default)
     {
         var s = await repo.GetByIdAsync(signupId, ct)
             ?? throw new DomainException("SIGNUP_NOT_FOUND", "找不到報名");
 
-        return (renderer.RenderWorship(ReportModelBuilders.Worship(s)),
-                $"worship-{s.Year}-{s.NumberTitle}-{s.Number}.pdf");
+        var prefix = sheet == WorshipSheet.A4 ? "worshipa4" : "worship";
+        return (renderer.RenderWorship(ReportModelBuilders.Worship(s), sheet),
+                $"{prefix}-{s.Year}-{s.NumberTitle}-{s.Number}.pdf");
     }
 }
 

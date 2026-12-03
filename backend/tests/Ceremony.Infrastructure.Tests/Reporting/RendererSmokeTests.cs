@@ -1816,6 +1816,78 @@ public sealed class RendererSmokeTests
         }
     }
 
+    // ★ 2026-12-03（v2.7.3）回歸鎖：普桌 A4 版＝ v2.7.0 以前的普桌。
+    //
+    // 現場回報「4 合 1 印出來葫蘆縮小」：驅動 N-up 把**每一頁**縮成 A4 的 1/4，而半張版的頁面
+    // 本身已經縮 0.5 ⇒ 被縮兩次。A4 版要守的是「4 合 1 之後跟以前一樣大」，也就是：
+    //   (1) 頁面是標準 A4（自動選紙命中內建 A4）
+    //   (2) 設計座標**原封不動**（Scale 1、不位移）——v2.7.0 以前 1:1 送印時的落點
+    //   (3) 等於半張版 ×2（再扣掉半張版那 0.1cm 置中）：兩種紙是同一份排版，不是兩套座標
+    [Fact]
+    public void WorshipA4_IsTheUnscaledDesign_ForDriverFourUp()
+    {
+        var a4 = WorshipRenderer.GeometryOf(WorshipSheet.A4);
+        var half = WorshipRenderer.GeometryOf(WorshipSheet.HalfSheet);
+
+        // (1)
+        a4.PageWidthCm.Should().Be(21.0);
+        a4.PageHeightCm.Should().Be(29.7);
+        ReportPageSizes.All["worshipa4"].FormName.Should().Be("A4", "印在一般 A4 白紙上，自動選紙用驅動內建表單");
+
+        // (2)
+        a4.Scale.Should().Be(1.0);
+        a4.OffsetYCm.Should().Be(0.0);
+        a4.MapX(11.7321).Should().Be(11.7321);
+        a4.MapY(17.69931).Should().Be(17.69931);
+
+        // (3) 4 合 1 會把 A4 頁縮 0.5 ⇒ 落點必須等於半張版（差那 0.1cm 的置中）
+        foreach (var (x, y) in new[] { (0.42, 0.26141), (11.7321, 7.31167), (6.62834, 17.69931) })
+        {
+            (a4.MapX(x) * 0.5).Should().BeApproximately(half.MapX(x), 1e-9);
+            (a4.MapY(y) * 0.5).Should().BeApproximately(half.MapY(y) - half.OffsetYCm, 1e-9);
+        }
+
+        // 半張版的鎖不受影響
+        half.Should().Be(WorshipRenderer.GeometryOf(WorshipSheet.HalfSheet));
+        half.Scale.Should().BeApproximately(0.5, 1e-9);
+
+        // 六變體在 A4 上都印得出來，頁面確實是 A4（595.28×841.89pt），並落地供實體複驗
+        var r = new WorshipRenderer();
+        var five = "王大明闔家";
+        foreach (var (template, names, tag) in new[]
+                 {
+                     (WorshipTemplate.One, N(five), "one"),
+                     (WorshipTemplate.Two, N(five, five), "two"),
+                     (WorshipTemplate.Three, N(five, five, five), "three"),
+                     (WorshipTemplate.Four, N(five, five, five, five), "four"),
+                     (WorshipTemplate.Five, N(five, five, five, five, five), "five"),
+                     (WorshipTemplate.Base, N(five, five, five, five, five, five), "six"),
+                 })
+        {
+            var pdf = r.Render(new WorshipData("普603", names, template), WorshipSheet.A4);
+            ShouldBePdf(pdf);
+            var (w, h) = MediaBoxPt(pdf);
+            w.Should().BeApproximately(21.0 * 28.3464567, 0.5);
+            h.Should().BeApproximately(29.7 * 28.3464567, 0.5);
+            DumpIfRequested(pdf, $"worship_a4_{tag}.pdf");
+        }
+
+        // 預設仍是半張版（既有呼叫端行為不變）
+        var (hw, hh) = MediaBoxPt(r.Render(new WorshipData("普603", N(five), WorshipTemplate.One)));
+        hw.Should().BeApproximately(10.5 * 28.3464567, 0.5);
+        hh.Should().BeApproximately(15.0 * 28.3464567, 0.5);
+    }
+
+    private static (double W, double H) MediaBoxPt(byte[] pdf)
+    {
+        var text = Encoding.Latin1.GetString(pdf);
+        var m = System.Text.RegularExpressions.Regex.Match(
+            text, @"/MediaBox\s*\[\s*([\d.\-]+)\s+([\d.\-]+)\s+([\d.\-]+)\s+([\d.\-]+)\s*\]");
+        m.Success.Should().BeTrue("PDF 應該有未壓縮的 /MediaBox");
+        double P(int i) => double.Parse(m.Groups[i].Value, System.Globalization.CultureInfo.InvariantCulture);
+        return (P(3) - P(1), P(4) - P(2));
+    }
+
     /// <summary>
     /// 列印位置校正頁：兩個十字必須在 A4 上、內容不得被擠掉。
     /// </summary>

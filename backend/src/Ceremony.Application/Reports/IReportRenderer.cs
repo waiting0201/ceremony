@@ -16,7 +16,8 @@ public interface IReportRenderer
     /// </param>
     byte[] RenderTablet(TabletModel model, bool debugOverlay = false, bool debugGrid = false);
     byte[] RenderText(TextModel model, bool debugOverlay = false);
-    byte[] RenderWorship(WorshipModel model);
+    /// <param name="sheet">10.5×15 單張（<c>worship</c>）或 A4 給驅動 4 合 1（<c>worshipa4</c>），見 <see cref="Ceremony.Domain.Reports.WorshipSheet"/>。</param>
+    byte[] RenderWorship(WorshipModel model, Ceremony.Domain.Reports.WorshipSheet sheet = Ceremony.Domain.Reports.WorshipSheet.HalfSheet);
     byte[] RenderWorshipCard(WorshipCardModel model, bool debugOverlay = false);
 
     /// <summary>

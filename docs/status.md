@@ -7,14 +7,14 @@ related_docs:
   - blueprints/README.md
   - workflows/feature-development.md
 keywords: [status, 狀態, 進度, todo, backlog, in-progress, blocked, done, roadmap]
-last_updated: 2026-09-06 (**發版 v2.7.2**〔frontend/package.json 2.7.1→2.7.2、本檔標頭 Current Version、Recently Done 兩筆標上版本——發版三件事〕；同日先前 普桌資料卡與資料卡共用同一張驅動表單〔決策 9h，現場自訂表單 6→5 張〕；同日先前 自動選紙新增「檢查紙張尺寸：開／關」開關〔決策 9g，預設關＝行為不變〕；同日先前 普桌資料卡尺寸問號結案——現場回覆「尺寸沒改到」，實體卡紙 210×150 同資料卡，程式端本來就對；順手清掉散在 glossary / business-rules-implicit / visual-design 與四處 code comment 的 21×14.8 腐化)
+last_updated: 2026-12-03 (**發版 v2.7.3**〔frontend/package.json 2.7.2→2.7.3、本檔 Current Version、Recently Done 一筆〕：普桌新增 A4 四合一版 `worshipa4`，修「4 合 1 印出來葫蘆縮小」；先前 2026-09-06 **發版 v2.7.2**〔frontend/package.json 2.7.1→2.7.2、本檔標頭 Current Version、Recently Done 兩筆標上版本——發版三件事〕；同日先前 普桌資料卡與資料卡共用同一張驅動表單〔決策 9h，現場自訂表單 6→5 張〕；同日先前 自動選紙新增「檢查紙張尺寸：開／關」開關〔決策 9g，預設關＝行為不變〕；同日先前 普桌資料卡尺寸問號結案——現場回覆「尺寸沒改到」，實體卡紙 210×150 同資料卡，程式端本來就對；順手清掉散在 glossary / business-rules-implicit / visual-design 與四處 code comment 的 21×14.8 腐化)
 
 
 ---
 
 > 本檔由 Claude **自動維護**。任務開始/完成/卡住都必須更新。新增項目也要寫入。詳細規則見 [../CLAUDE.md](../CLAUDE.md) 「狀態追蹤規則」。
 
-**Current Version**: `v2.7.2`（SemVer；版號單一真實來源為 `frontend/package.json`，UI 自動連動；規範見 [conventions.md](conventions.md) 「軟體版本規範」）
+**Current Version**: `v2.7.3`（SemVer；版號單一真實來源為 `frontend/package.json`，UI 自動連動；規範見 [conventions.md](conventions.md) 「軟體版本規範」）
 
 ## 🔄 In Progress
 
@@ -267,6 +267,16 @@ last_updated: 2026-09-06 (**發版 v2.7.2**〔frontend/package.json 2.7.1→2.7.
 ## ✅ Recently Done
 
 > 最近完成的項目（保留最近 10 項或 30 天，滿了搬到 Archive）
+
+- [x] **普桌新增「A4 四合一」版，修 4 合 1 批次印出來葫蘆縮小** — Done 2026-12-03（**v2.7.3**）
+  - **現場回報**：「印表機設定沒變，批次照舊用 A4 紙＋多頁合併 4 合 1 印普桌，這次葫蘆卻縮小了；自動選紙開或關都一樣不對。」（另有印表機是少量單張直接印在小紙上）
+  - **根因**：v2.7.1 把普桌 PDF 改成 10.5×15 半張（內容等比縮 0.5），而驅動的 4 合 1 又把**每一頁**縮進 A4 的 1/4 ⇒ **縮了兩次**，葫蘆只剩 1/4 大。自動選紙開或關都改變不了，因為問題在 PDF 頁面本身，不在送印設定。2026-09-04 確認的「105×150」是**裁好的成品**尺寸，不是進紙尺寸——這是當時漏問的一句（已記入 gotchas）。
+  - **決定（使用者）**：兩種都支援、列印時選。先選了「全部改回 A4」，隨即改為兩種並存（單張機器仍需要 10.5×15）。
+  - **作法**：新增 reportType **`worshipa4`**（A4 21×29.7、表單名用驅動內建的 **A4**，現場不必建表單、不佔紙匣名額）。`WorshipRenderer` 抽出 `SheetGeometry`：同一份 §14–§19 座標，半張版 Scale 0.5＋置中 0.1cm、A4 版 Scale 1＋不位移（＝ v2.7.0 以前的落點）。新增 `GET /reports/worshipa4`、批次白名單加 `worshipa4`；報名維護右鍵與列印預覽的報表選單改成「普桌（A4 四合一）」「普桌（10.5×15 單張）」兩項。Electron 與 helper 都是用 reportType 查紙張表，**零改動**。
+  - **實測**：PrintSim `--profile ideal` 六變體 A4 版離紙緣 左 0.99／上 0.62／右 2.02／下 0.97cm ⇒ `MinInkInsetMm 6.2`（與換半張紙之前同值）。
+  - **驗證**：dotnet **454 / 153 / 78** 全綠（新增 `WorshipA4_IsTheUnscaledDesign_ForDriverFourUp`，含六變體 MediaBox 檢查）、npm **274** 綠、`ng build` 與 electron `tsc` 0 錯誤。
+  - **待現場**：[pending-verification.md](workflows/pending-verification.md) **A16**——「選『普桌（A4 四合一）』、印表機照舊 4 合 1，葫蘆跟以前一樣大嗎？」
+  - **文件**：[get-reports-worshipa4.md](blueprints/api-endpoints/get-reports-worshipa4.md)（新）、[api-design](design/api-design.md)、[post-reports-batch-jobs](blueprints/api-endpoints/post-reports-batch-jobs.md)、[infrastructure](design/infrastructure.md) runbook、[printing-reports](blueprints/printing-reports.md)、[printing-reports-positions](blueprints/printing-reports-positions.md)、[legacy-coverage/signup-form](blueprints/legacy-coverage/signup-form.md) rows 13/32、[glossary](glossary.md)、[gotchas](gotchas.md)（新條目）
 
 - [x] **普桌資料卡與資料卡共用同一張驅動表單 —— 現場要建的自訂表單 6 張變 5 張** — Done 2026-09-06（**v2.7.2**）
   - **使用者提議**：「普桌資料卡自動選紙名稱可否直接讀『資料卡』與資料卡共用？因為尺寸一樣，若可行就不用再多設一個紙張尺寸了。」

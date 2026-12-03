@@ -75,7 +75,9 @@ const REPORT_TYPES: { value: SingleReportType; label: string }[] = [
   { value: 'receipt', label: '收據' },
   { value: 'tablet', label: '薦牌' },
   { value: 'text', label: '文牒' },
-  { value: 'worship', label: '普桌' },
+  // 普桌兩種紙（v2.7.3）：A4 給驅動 4 合 1 批次用，10.5×15 給單張小紙。見 SingleReportType。
+  { value: 'worshipa4', label: '普桌（A4 四合一）' },
+  { value: 'worship', label: '普桌（10.5×15 單張）' },
   { value: 'worshipcard', label: '普桌資料卡' },
 ];
 

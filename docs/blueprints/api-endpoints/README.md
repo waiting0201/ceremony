@@ -9,7 +9,7 @@ related_docs:
   - ../../design/api-design.md
   - ../legacy-coverage/README.md
 keywords: [api, endpoint, blueprint, index, 舊系統對照]
-last_updated: 2026-08-21 (新增 post-signups-move-number.md（右鍵「移動插入至…」＝移位並讓中間遞補，區別於既有的 insert-shift＝新增一筆）；順手補上索引表長期漏列的 `POST /signups/insert-shift`，並把腐化的「35 個 endpoint」更正為實際路由數 43，同時把仍缺的幾列（signups/duplicates、zipcodes、tablet/sample、health）寫進進度句待下次稽核補齊。先前 2026-08-06 (補建 get-reports-tablet.md——這支長期只在索引掛「—」沒有 forward 藍圖，趁 `debugGrid` 現場對位校正版一起補齊；索引該列同步指向新藍圖並註記待現場刻度回報。先前 2026-05-27.4))
+last_updated: 2026-12-03 (新增 get-reports-worshipa4.md（普桌 A4 四合一版，v2.7.3），endpoint 數 43→44；先前 2026-08-21 新增 post-signups-move-number.md（右鍵「移動插入至…」＝移位並讓中間遞補，區別於既有的 insert-shift＝新增一筆）；順手補上索引表長期漏列的 `POST /signups/insert-shift`，並把腐化的「35 個 endpoint」更正為實際路由數 43，同時把仍缺的幾列（signups/duplicates、zipcodes、tablet/sample、health）寫進進度句待下次稽核補齊。先前 2026-08-06 (補建 get-reports-tablet.md——這支長期只在索引掛「—」沒有 forward 藍圖，趁 `debugGrid` 現場對位校正版一起補齊；索引該列同步指向新藍圖並註記待現場刻度回報。先前 2026-05-27.4))
 ---
 
 > 本目錄是規則 A（forward）的落地處：**每個 API endpoint 必須有一份 blueprint**，列出舊系統對照、業務規則、資料存取與驗收標準。
@@ -31,7 +31,7 @@ last_updated: 2026-08-21 (新增 post-signups-move-number.md（右鍵「移動�
 
 ## 索引（依舊 Form 分組）
 
-> 進度：**43 個 endpoint shipped**（＝ Controllers 實際路由數；先前寫 35 已腐化。2026-08-21 順手補上本表漏列的 `POST /signups/insert-shift`，並新增 `POST /signups/:id/move-number`。本表仍缺 `GET /signups/duplicates`、`GET /zipcodes`(+`/cities`)、`GET /reports/tablet/sample`(dev-only)、`GET /health` 幾列，待下次稽核補齊）（含全部 5 個單筆列印變體 + batch 同步版 + batch job 版 4 支 + batch plan（大量列印分段） + backup + backup download + logout）。列印 PoC 已確認 **QuestPDF 路徑**（RDLC 在 .NET 10 不可行）；批次列印用 **PdfSharp 6.2.4** 合併；列印 5 變體已產出真實 PDF（worship batch 1..200 → 2634 頁），variant-specific 座標 / worship2.png 背景 / PhotoAddress PNG 仍待印表機實機驗收後精修。Auth 完整含 logout（JWT 黑名單）。
+> 進度：**44 個 endpoint shipped**（2026-12-03 新增 `GET /reports/worshipa4`。＝ Controllers 實際路由數；先前寫 35 已腐化。2026-08-21 順手補上本表漏列的 `POST /signups/insert-shift`，並新增 `POST /signups/:id/move-number`。本表仍缺 `GET /signups/duplicates`、`GET /zipcodes`(+`/cities`)、`GET /reports/tablet/sample`(dev-only)、`GET /health` 幾列，待下次稽核補齊）（含全部 5 個單筆列印變體 + batch 同步版 + batch job 版 4 支 + batch plan（大量列印分段） + backup + backup download + logout）。列印 PoC 已確認 **QuestPDF 路徑**（RDLC 在 .NET 10 不可行）；批次列印用 **PdfSharp 6.2.4** 合併；列印 5 變體已產出真實 PDF（worship batch 1..200 → 2634 頁），variant-specific 座標 / worship2.png 背景 / PhotoAddress PNG 仍待印表機實機驗收後精修。Auth 完整含 logout（JWT 黑名單）。
 
 ### Auth & Admin（LoginForm + MainForm + AdminsForm）
 
@@ -95,6 +95,7 @@ last_updated: 2026-08-21 (新增 post-signups-move-number.md（右鍵「移動�
 | `GET /api/v1/reports/tablet` | [get-reports-tablet.md](get-reports-tablet.md) | **`SignupForm.cs:1148-1333`** (PrintTablet 9 變體) | [signup-form.md](../legacy-coverage/signup-form.md) rows 11,30 ✅ | **shipped**（含 2026-08-06 `debugGrid` 現場對位校正版；往者可用區下界待現場刻度回報） |
 | `GET /api/v1/reports/text` | — | **`SignupForm.cs:1335-1552`** (PrintText 2 變體) | [signup-form.md](../legacy-coverage/signup-form.md) rows 12,31 ✅ | **shipped (selector + base render)** |
 | `GET /api/v1/reports/worship` | — | **`SignupForm.cs:1554-1696`** (PrintWorship 5 變體) | [signup-form.md](../legacy-coverage/signup-form.md) rows 13,32 ✅ | **shipped (selector + base render; only SignupType=4)** |
+| `GET /api/v1/reports/worshipa4` | [get-reports-worshipa4.md](get-reports-worshipa4.md) | **`SignupForm.cs:1554-1696`**（同 worship，A4 版給驅動 4 合 1） | [signup-form.md](../legacy-coverage/signup-form.md) rows 13,32 ✅ | **shipped（v2.7.3）** |
 | `GET /api/v1/reports/worshipcard` | [get-reports-worshipcard.md](get-reports-worshipcard.md) | N/A（全新複合報表，舊系統無對應） | N/A | **shipped（待實體卡紙驗收）** |
 | `POST /api/v1/reports/batch` | [post-reports-batch.md](post-reports-batch.md) | `SignupForm.cs:447-653` (btnPrint_Click 編號範圍) + `CombinePDFs` 1698-1722 | [signup-form.md](../legacy-coverage/signup-form.md) rows 16, 33 ✅ | **shipped（同步阻塞版；保留為相容契約＋整合測試，UI 已改走 job 版）** |
 | `POST /api/v1/reports/batch/plan` | [post-reports-batch-plan.md](post-reports-batch-plan.md) | N/A（新需求：舊系統批次是同步迴圈逐筆送印，無單一大 PDF 也就無分段概念） | N/A | **shipped** |

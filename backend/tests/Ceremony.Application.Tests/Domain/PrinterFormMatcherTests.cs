@@ -42,8 +42,11 @@ public sealed class PrinterFormMatcherTests
             .Where(g => g.Count() > 1)
             .ToDictionary(g => g.Key, g => g.Select(kv => kv.Key).OrderBy(k => k, StringComparer.Ordinal).ToList());
 
-        shared.Should().HaveCount(1, "目前只有資料卡那一組是刻意共用的");
+        shared.Should().HaveCount(2, "目前只有資料卡與 A4 兩組是刻意共用的");
         shared["資料卡"].Should().BeEquivalentTo(["datacard", "worshipcard"]);
+        // 2026-12-03（v2.7.3）：普桌 A4 版就是印在一般 A4 白紙上（再交給驅動 4 合 1），
+        // 與校正頁同為驅動內建的「A4」——共用內建表單，現場不必多建任何東西。
+        shared["A4"].Should().BeEquivalentTo(["calibration", "worshipa4"]);
     }
 
     [Fact]

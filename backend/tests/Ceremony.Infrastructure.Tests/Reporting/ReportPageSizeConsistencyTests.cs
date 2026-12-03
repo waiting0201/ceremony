@@ -24,6 +24,7 @@ public sealed class ReportPageSizeConsistencyTests
         { "tablet", TabletRenderer.PageWidthCm, TabletRenderer.PageHeightCm },
         { "text", TextRenderer.PageWidthCm, TextRenderer.PageHeightCm },
         { "worship", WorshipRenderer.PageWidthCm, WorshipRenderer.PageHeightCm },
+        { "worshipa4", WorshipRenderer.A4PageWidthCm, WorshipRenderer.A4PageHeightCm },
         { "worshipcard", WorshipCardRenderer.PageWidthCm, WorshipCardRenderer.PageHeightCm },
         { "calibration", CalibrationRenderer.PageWidthCm, CalibrationRenderer.PageHeightCm },
     };
@@ -40,11 +41,12 @@ public sealed class ReportPageSizeConsistencyTests
     [Fact]
     public void Table_covers_exactly_the_known_page_types()
     {
+        // ⚠️ 2026-12-03（v2.7.3）普桌多一種 A4 版（worshipa4），給驅動 4 合 1 用。
         // ⚠️ 六種業務報表 ＋ 一張工具紙（calibration，2026-09-02 / S2）。
         // 校正頁不是報表，但它走**同一條送印通道**，所以一樣要有紙張尺寸與表單名——
         // 少了就會印在驅動的預設紙上，而校正頁印在錯的紙上等於量到假的偏差。
         ReportPageSizes.All.Keys.Should().BeEquivalentTo(
-            "datacard", "receipt", "tablet", "text", "worship", "worshipcard", "calibration");
+            "datacard", "receipt", "tablet", "text", "worship", "worshipa4", "worshipcard", "calibration");
     }
 
     [Fact]

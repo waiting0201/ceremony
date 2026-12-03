@@ -118,15 +118,28 @@ public sealed class ReportsController(
         return File(pdf, "application/pdf", fileName);
     }
 
-    /// <summary>產生普桌 PDF (A4 直；6 變體；僅 SignupType=4)</summary>
+    /// <summary>產生普桌 PDF（10.5×15cm 單張；6 變體；僅 SignupType=4）</summary>
     /// <remarks>
     /// Legacy: SignupForm.cs:1554-1696 (PrintWorship) + tmpWorship*.rdlc 6 變體
     /// </remarks>
     [HttpGet("worship")]
     public async Task<IActionResult> Worship([FromQuery] Guid signupId, CancellationToken ct)
     {
-        var (pdf, fileName) = await worship.HandleAsync(signupId, ct);
+        var (pdf, fileName) = await worship.HandleAsync(signupId, WorshipSheet.HalfSheet, ct);
         AppendPageSize("worship");
+        return File(pdf, "application/pdf", fileName);
+    }
+
+    /// <summary>產生普桌 PDF（A4 21×29.7，給驅動 4 合 1 批次用；6 變體；僅 SignupType=4）</summary>
+    /// <remarks>
+    /// 與 <c>worship</c> 同一份座標，只差紙張與縮放（v2.7.3，見 <see cref="WorshipSheet"/>）。
+    /// Blueprint: docs/blueprints/api-endpoints/get-reports-worshipa4.md
+    /// </remarks>
+    [HttpGet("worshipa4")]
+    public async Task<IActionResult> WorshipA4([FromQuery] Guid signupId, CancellationToken ct)
+    {
+        var (pdf, fileName) = await worship.HandleAsync(signupId, WorshipSheet.A4, ct);
+        AppendPageSize("worshipa4");
         return File(pdf, "application/pdf", fileName);
     }
 

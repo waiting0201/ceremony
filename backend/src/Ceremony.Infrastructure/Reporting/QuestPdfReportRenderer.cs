@@ -40,8 +40,8 @@ public sealed class QuestPdfReportRenderer(
             model.DeadNames, model.LivingNames,
             model.Address, model.Template), debugOverlay);
 
-    public byte[] RenderWorship(WorshipModel model)
-        => worship.Render(new WorshipData(model.Number, model.LivingNames, model.Template));
+    public byte[] RenderWorship(WorshipModel model, Ceremony.Domain.Reports.WorshipSheet sheet = Ceremony.Domain.Reports.WorshipSheet.HalfSheet)
+        => worship.Render(new WorshipData(model.Number, model.LivingNames, model.Template), sheet);
 
     public byte[] RenderWorshipCard(WorshipCardModel model, bool debugOverlay = false)
         => worshipCard.Render(new WorshipCardData(

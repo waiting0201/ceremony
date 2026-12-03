@@ -1,6 +1,18 @@
 import type { SignupSearchQuery } from '../signups/signup.models';
 
-export type SingleReportType = 'datacard' | 'receipt' | 'tablet' | 'text' | 'worship' | 'worshipcard';
+/**
+ * 報表類型。普桌有兩種紙（v2.7.3）：`worshipa4` 是 A4 全尺寸（給驅動「4 合 1」批次印再裁），
+ * `worship` 是 10.5×15cm 單張。兩者同一份排版，只差紙張與縮放——
+ * 半張版再交給 4 合 1 會被縮兩次（葫蘆只剩 1/4 大），所以必須讓使用者選。
+ */
+export type SingleReportType =
+  | 'datacard'
+  | 'receipt'
+  | 'tablet'
+  | 'text'
+  | 'worship'
+  | 'worshipa4'
+  | 'worshipcard';
 
 export interface BatchReportRequest {
   reportType: SingleReportType;

@@ -39,7 +39,7 @@ public sealed class BatchReportHandler(ISignupRepository repo)
             throw new DomainException("VALIDATION_INVALID", "編號錯誤");
 
         var reportType = (req.ReportType ?? string.Empty).Trim().ToLowerInvariant();
-        if (reportType is not ("datacard" or "receipt" or "tablet" or "text" or "worship" or "worshipcard"))
+        if (reportType is not ("datacard" or "receipt" or "tablet" or "text" or "worship" or "worshipa4" or "worshipcard"))
             throw new DomainException("VALIDATION_INVALID", "報表類型錯誤");
 
         IReadOnlyList<SignupListItem> signups;

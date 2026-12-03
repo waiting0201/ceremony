@@ -22,7 +22,7 @@ related_docs:
   - ../legacy-coverage/signup-form.md
   - ../printing-reports.md
 keywords: [批次列印, 進度, progress, overlay, 取消, cancel, job, 輪詢, polling, SSE, PDF]
-last_updated: 2026-08-31 (**新增第三種選取模式 `searchQuery`**〔「選取符合條件的全部 N 筆」：報名搜尋改成分頁續載後，前端手上不再有完整的 id 集合，改送搜尋條件由後端走無上限的 `SearchAllAsync` 重查。優先序 `signupIds` > `searchQuery` > 編號區間，既有兩種模式行為逐字不變〕。順手修掉 `SearchByIdsAsync` 的 SQL 2100 參數硬上限〔改 chunk(1000) 分批查〕——那是既有 bug，勾超過 2100 筆列印現在就會炸。先前 2026-07-31 (編號區間改為只需填一端；驗證仍共用 BatchReportHandler.ResolveAsync，錯誤碼不變))
+last_updated: 2026-12-03 (`reportType` 白名單加 `worshipa4`（v2.7.3）；先前 2026-08-31 **新增第三種選取模式 `searchQuery`**〔「選取符合條件的全部 N 筆」：報名搜尋改成分頁續載後，前端手上不再有完整的 id 集合，改送搜尋條件由後端走無上限的 `SearchAllAsync` 重查。優先序 `signupIds` > `searchQuery` > 編號區間，既有兩種模式行為逐字不變〕。順手修掉 `SearchByIdsAsync` 的 SQL 2100 參數硬上限〔改 chunk(1000) 分批查〕——那是既有 bug，勾超過 2100 筆列印現在就會炸。先前 2026-07-31 (編號區間改為只需填一端；驗證仍共用 BatchReportHandler.ResolveAsync，錯誤碼不變))
 ---
 
 > **偏離命名規則的說明**：`api-endpoints/README.md` 的規則是「一個 endpoint 一份檔」，但這 4 個
@@ -67,7 +67,7 @@ overlay 不需要 indeterminate 過渡態。DB 查詢是單次 indexed query（m
 
 ```jsonc
 {
-  "reportType": "datacard",   // 必填；datacard|receipt|tablet|text|worship|worshipcard（trim + 小寫）
+  "reportType": "datacard",   // 必填；datacard|receipt|tablet|text|worship|worshipa4|worshipcard（trim + 小寫；worshipa4 為 v2.7.3 新增的普桌 A4 四合一版）
   "numberStart": 1,           // 編號區間模式：與 numberEnd 至少填一個
   "numberEnd": 400,           // 只給一端時另一端補同值＝只印那一筆（2026-07-31）
   "year": 115,                // 以下皆可選，跟隨呼叫端的搜尋篩選
